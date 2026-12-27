@@ -83,6 +83,6 @@ def find_message(paths: Sequence[StrPath], id: str) -> tuple[Path, Message] | No
 def usage(paths: Sequence[StrPath], since: datetime) -> list[UsageRow]:
     """The tokens used since a time, by hour and model.
 
-    What a fork has from its source counts only there.
+    What a fork has from its source counts only there. Files that can't be read are left out.
     """
     return _native.usage(paths, since)

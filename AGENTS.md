@@ -21,7 +21,9 @@ belongs in the consumer: pydantic-ai types, model name normalisation, which file
     (lines to messages), `title`, `info` (lists from the ends of files), `mod` (public functions).
   - `codex/`: `files` (names, folders, packed files, thread names), `raw` (the lines' shapes),
     `context` (user messages that aren't the user's), `thread` (lines to turns, tokens), `mod`.
-  - `opencode`, `zed`: everything of the two; `sqlite` is what they share.
+  - `antigravity/`: `index` (the list of conversations: SQLite index plus the folders of
+    transcripts), `transcript` (steps to messages, counts, tokens), `mod`.
+  - `opencode`, `zed`: everything of the two; `sqlite` is what the databases' readers share.
   - `tests/`: end to end, on transcripts and databases they write.
 - `crates/tracestore-py/`: PyO3 bindings, PyPI `tracestore`. `python/tracestore/<agent>.py`
   hold signatures and docstrings, `_tracestore.pyi` the classes; keep the stubs in step with
@@ -64,6 +66,7 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
 | Spec | URL | Targets | Code | Update check |
 | --- | --- | --- | --- | --- |
 | Claude Code transcripts | none published | Claude Code of December 2026 | `claude/` | compare with new transcripts; `clawd-code-sdk` models |
+| Antigravity transcripts | none published | Antigravity of December 2026 | `antigravity/` | the index' columns, new step types in transcripts |
 | Codex rollouts | <https://github.com/openai/codex> (`codex-rs/history`, `codex-rs/rollout`, `core/src/session/rollout_reconstruction.rs`, `core/src/context/contextual_user_message.rs`) | 0.180, reads 0.42 and later | `codex/` | `RolloutItem`, `ResponseItem`, `RolloutFileName`, `CONTEXTUAL_USER_FRAGMENT_MATCHERS` |
 | OpenCode sessions | <https://github.com/anomalyco/opencode> (`packages/core/src/session/{sql,history,blob}.ts`, `packages/schema/src/session-message.ts`) | 2.6.7 | `opencode.rs` | the tables and `SessionMessage.Info` |
 | Zed threads | <https://github.com/zed-industries/zed> (`crates/agent/src/db.rs`, `thread.rs`) | 0.3.0, reads 0.1.0 and 0.2.0 | `zed.rs` | `DbThread::VERSION` |

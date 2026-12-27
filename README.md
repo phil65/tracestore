@@ -5,6 +5,7 @@ bindings. So far:
 
 | Agent | Where | Module |
 | --- | --- | --- |
+| Antigravity (app and `agy`) | `~/.gemini/antigravity`, `~/.gemini/antigravity-cli` | `antigravity` |
 | Claude Code | `~/.claude/projects/<project>/<session>.jsonl` | `claude` |
 | Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl` | `codex` |
 | OpenCode 2 | `~/.local/share/opencode/opencode.db` | `opencode` |
@@ -55,16 +56,16 @@ batch = zed.read_many(db, [thread.id for thread in threads])
 Every function blocks, with the interpreter released: call it in a thread from async code
 (`asyncio.to_thread`). Times must have a time zone. Python >= 3.14, free-threaded builds too.
 
-| | `claude` | `codex` | `opencode` | `zed` |
-| --- | --- | --- | --- | --- |
-| Takes | paths | paths | the database | the database |
-| One session | `read` | `read` | `read` | `read` |
-| Several, filtered by text, role, time | `read_many` | `read_many` | `read_many` | `read_many` |
-| List | `session_infos`, `by_start` | `rollouts`, `thread_infos` | `sessions` | `threads` |
-| Token usage | `usage` (by hour, model) | `usage` (by hour, model) | `usage` (by hour, model) | `usage` (by thread) |
-| A message by ID | `find_message` | `find_message` | `find_message` | `find_message` |
-| A message and those before it | `ancestry` | | | |
-| Transcripts with a text anywhere | `containing` | | | |
+| | `claude` | `codex` | `antigravity` | `opencode` | `zed` |
+| --- | --- | --- | --- | --- | --- |
+| Takes | paths | paths | folders, paths | the database | the database |
+| One session | `read` | `read` | `read` | `read` | `read` |
+| Several, filtered by text, role, time | `read_many` | `read_many` | `read_many` | `read_many` | `read_many` |
+| List | `session_infos`, `by_start` | `rollouts`, `thread_infos` | `conversations`, `conversation`, `scan` | `sessions` | `threads` |
+| Token usage | `usage` (by hour, model) | `usage` (by hour, model) | `usage` (by hour, model) | `usage` (by hour, model) | `usage` (by thread) |
+| A message by ID | `find_message` | `find_message` | `find_message` | `find_message` | `find_message` |
+| A message and those before it | `ancestry` | | | | |
+| Transcripts with a text anywhere | `containing` | | | | |
 
 ## What you get
 
@@ -74,6 +75,7 @@ Every function blocks, with the interpreter released: call it in a thread from a
   sessions are read as these show them: with what is from before a compaction, without turns that
   were taken back, and without what the agent sends the model in the user's name (instructions,
   the environment, notices). A fork of a Codex thread has the turns of its source.
+  Antigravity doesn't say which call a tool's result is for: they are matched by their order.
 - **One broken line, message or thread hides no other.** Broken lines are counted
   (`Session.skipped`), sessions that can't be read are in `Batch.errors`.
 - **Token counts as stored.** `Usage.input` leaves out what was read from or written to the

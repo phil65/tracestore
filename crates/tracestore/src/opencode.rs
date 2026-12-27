@@ -230,7 +230,7 @@ const MEDIA: &str = "media:";
 impl Blobs {
     fn content(&self, uri: &str, mime: &str, name: Option<&str>) -> Option<Content> {
         let Some(hash) = uri.strip_prefix(MEDIA) else {
-            return url_content(uri, url_kind(mime));
+            return url_content(uri, url_kind(mime), Some(mime));
         };
         let data = is_hash(hash)
             .then(|| std::fs::read(self.folder.join(hash)).ok())

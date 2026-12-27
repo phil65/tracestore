@@ -214,11 +214,9 @@ fn last_time(file: &mut (impl Read + Seek), size: u64) -> std::io::Result<Option
 }
 
 /// The tokens used since a time, by hour and model. What a fork has from its source counts
-/// only there; what was taken back was used, too.
-///
-/// # Errors
-/// If a file can't be read.
-pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error> {
+/// only there; what was taken back was used, too. Files that can't be read are left out.
+#[must_use]
+pub fn usage(paths: &[PathBuf], since: Timestamp) -> Vec<UsageRow> {
     const WANTED: [&str; 4] = [
         "\"token_usage_record\"",
         "\"token_count\"",
@@ -270,12 +268,14 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         .collect();
     paths.sort_unstable();
     paths.dedup();
-    let read: Vec<_> = paths.par_iter().with_max_len(1).map(read).collect();
+    let read: Vec<_> = paths
+        .par_iter()
+        .with_max_len(1)
+        .map(|path| read(path).unwrap_or_default())
+        .collect();
     let mut hours = Hours::default();
-    for used in read {
-        for (time, model, usage) in used? {
-            hours.add(time, model, usage);
-        }
+    for (time, model, usage) in read.into_iter().flatten() {
+        hours.add(time, model, usage);
     }
-    Ok(hours.rows())
+    hours.rows()
 }

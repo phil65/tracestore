@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import tracestore
-from tracestore import claude, codex, opencode, zed
+from tracestore import antigravity, claude, codex, opencode, zed
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -286,3 +286,35 @@ def test_reads_in_several_threads(transcript: Path) -> None:
     for thread in threads:
         thread.join()
     assert results == [3] * 80
+
+
+def test_antigravity_conversations(tmp_path: Path) -> None:
+    logs = tmp_path / "brain" / "c" / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    path = logs / "transcript_full.jsonl"
+    media = [{"mime_type": "video/mp4", "uri": "/a.mp4"}]
+    at = {"created_at": "2026-12-01T10:00:00Z"}
+    steps = [
+        {"type": "USER_INPUT", "step_index": 0, "content": "Look", "media": media, **at},
+        {"type": "PLANNER_RESPONSE", "step_index": 1, "content": "Hi", "input_tokens": 3, **at},
+    ]
+    path.write_text("".join(json.dumps(step) + "\n" for step in steps))
+    [info], errors = antigravity.conversations([tmp_path])
+    assert (info.id, info.title, info.transcript, errors) == ("c", "Look", path, [])
+    assert antigravity.conversation([tmp_path], "d") is None
+    prompt, answer = antigravity.read(path).messages
+    [content] = prompt.parts
+    assert isinstance(content, tracestore.Content)
+    [text, video] = content.items
+    assert isinstance(video, tracestore.Url)
+    assert (text, video.kind, answer.parent_id) == ("Look", "video", "c:0")
+    assert video.media_type == "video/mp4"
+    assert len(antigravity.read_many([path], role="user").sessions[0].messages) == 1
+    found = antigravity.find_message([tmp_path], "c:1")
+    assert found is not None
+    assert (found[0], found[1].text) == ("c", "Hi")
+    [scan] = antigravity.scan([path])
+    assert scan is not None
+    assert (scan.steps, scan.messages) == (2, 2)
+    [row] = antigravity.usage([path], datetime(2026, 1, 1, tzinfo=UTC))
+    assert (row.model, row.usage.input) == (None, 3)

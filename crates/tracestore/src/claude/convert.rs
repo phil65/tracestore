@@ -170,6 +170,7 @@ fn image(block: &Block<'_>) -> Option<Content> {
         Some("url") => Some(Content::Url {
             kind: UrlKind::Image,
             url: source.url.as_deref()?.to_owned(),
+            media_type: None,
         }),
         _ => Some(Content::Binary {
             media_type: source.media_type.as_deref()?.to_owned(),
@@ -198,6 +199,7 @@ fn document(block: &Block<'_>) -> Vec<Content> {
         Some("url") => source.url.as_deref().map(|url| Content::Url {
             kind: UrlKind::Document,
             url: url.to_owned(),
+            media_type: None,
         }),
         Some("file") => source.file_id.as_deref().map(|id| Content::FileRef {
             id: id.to_owned(),

@@ -304,7 +304,7 @@ fn a_fork_has_its_sources_turns() {
     assert_eq!(session.messages[1].usage.input, 9);
 
     let since = "2026-12-01T00:00:00Z".parse().unwrap();
-    let rows = codex::usage(&[path.clone(), source.clone()], since).unwrap();
+    let rows = codex::usage(&[path.clone(), source.clone()], since);
     assert_eq!(rows.len(), 1);
     assert_eq!(
         (rows[0].hour.as_str(), rows[0].responses),
@@ -460,7 +460,7 @@ fn a_thread_taken_back_goes_on_in_a_new_file() {
     assert_eq!(session.usage.input, 16);
     let since = "2026-12-01T00:00:00Z".parse().unwrap();
     for paths in [vec![next.clone()], vec![next, first]] {
-        let rows = codex::usage(&paths, since).unwrap();
+        let rows = codex::usage(&paths, since);
         assert_eq!((rows[0].responses, rows[0].usage.input), (3, 16));
     }
 }
@@ -503,7 +503,7 @@ fn a_subagent_doesnt_have_its_parents_lines() {
     let paths = [path];
     let infos = codex::thread_infos(&paths, None, None);
     assert_eq!(infos[0].title.as_deref(), Some("Its own"));
-    let rows = codex::usage(&paths, "2026-12-01T00:00:00Z".parse().unwrap()).unwrap();
+    let rows = codex::usage(&paths, "2026-12-01T00:00:00Z".parse().unwrap());
     assert_eq!(rows[0].usage.input, 2);
 }
 

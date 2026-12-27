@@ -1,6 +1,6 @@
 [package]
 name = "tracestore"
-description = "Fast readers for the conversations coding agents keep on disk (Claude Code, Codex, OpenCode, Zed)"
+description = "Fast readers for the conversations coding agents keep on disk (Claude Code, Codex, Antigravity, OpenCode, Zed)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-keywords = ["transcripts", "claude", "codex", "opencode", "zed"]
+keywords = ["claude", "codex", "antigravity", "opencode", "zed"]
 categories = ["parser-implementations"]
 
 [dependencies]

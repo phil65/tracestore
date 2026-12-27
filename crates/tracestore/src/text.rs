@@ -93,11 +93,12 @@ pub(crate) fn image_type(data: &[u8]) -> &'static str {
 }
 
 /// The bytes of a `data:` URL, the URL itself if it is another one.
-pub(crate) fn url_content(url: &str, kind: UrlKind) -> Option<Content> {
+pub(crate) fn url_content(url: &str, kind: UrlKind, media_type: Option<&str>) -> Option<Content> {
     let Some(rest) = url.strip_prefix("data:") else {
         return (!url.is_empty()).then(|| Content::Url {
             kind,
             url: url.to_owned(),
+            media_type: media_type.filter(|it| !it.is_empty()).map(str::to_owned),
         });
     };
     let (head, data) = rest.split_once(',')?;
@@ -196,13 +197,26 @@ mod tests {
     #[test]
     fn urls() {
         let kind = UrlKind::Image;
-        let content = url_content("data:image/png;base64,aGk=", kind).unwrap();
+        let content = url_content("data:image/png;base64,aGk=", kind, None).unwrap();
         let data = b"hi".to_vec();
         let media_type = "image/png".to_owned();
-        assert_eq!(content, Content::Binary { media_type, data });
+        let binary = Content::Binary {
+            media_type: media_type.clone(),
+            data,
+        };
+        assert_eq!(content, binary);
         let url = "https://example.org/a.png".to_owned();
-        assert_eq!(url_content(&url, kind), Some(Content::Url { kind, url }));
-        assert_eq!(url_content("data:broken", kind), None);
+        let content = url_content(&url, kind, Some(&media_type));
+        let media_type = Some(media_type);
+        assert_eq!(
+            content,
+            Some(Content::Url {
+                kind,
+                url,
+                media_type
+            })
+        );
+        assert_eq!(url_content("data:broken", kind, None), None);
     }
 
     #[test]

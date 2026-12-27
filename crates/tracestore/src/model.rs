@@ -40,6 +40,8 @@ impl std::ops::AddAssign for Usage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UrlKind {
     Image,
+    Audio,
+    Video,
     Document,
 }
 
@@ -52,9 +54,12 @@ pub enum Content {
         media_type: String,
         data: Vec<u8>,
     },
+    /// Also the path of a file, as the agent stored it.
     Url {
         kind: UrlKind,
         url: String,
+        /// If the agent stored it.
+        media_type: Option<String>,
     },
     /// A file the provider has, of which only the ID is stored.
     FileRef {

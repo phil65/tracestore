@@ -14,8 +14,8 @@ use pyo3::prelude::*;
 use tracestore::{Error, MessageFilter, Role};
 
 use types::{
-    Batch, CodexThread, Message, OpenCodeSession, Session, SessionInfo, ThreadInfo, ThreadUsage,
-    UsageRow,
+    Batch, CodexThread, ConversationInfo, Message, OpenCodeSession, Session, SessionInfo,
+    ThreadInfo, ThreadUsage, TranscriptScan, UsageRow,
 };
 
 fn raise(error: Error) -> PyErr {
@@ -55,6 +55,8 @@ fn filter(
 #[pymodule(gil_used = false)]
 mod _tracestore {
     #[pymodule_export]
+    use super::antigravity;
+    #[pymodule_export]
     use super::claude;
     #[pymodule_export]
     use super::codex;
@@ -62,12 +64,92 @@ mod _tracestore {
     use super::opencode;
     #[pymodule_export]
     use super::types::{
-        Batch, Binary, CodexThread, Content, FileRef, Message, OpenCodeSession, Session,
-        SessionInfo, Text, Thinking, ThreadInfo, ThreadUsage, ToolCall, ToolResult, Url, Usage,
-        UsageRow,
+        Batch, Binary, CodexThread, Content, ConversationInfo, FileRef, Message, OpenCodeSession,
+        Session, SessionInfo, Text, Thinking, ThreadInfo, ThreadUsage, ToolCall, ToolResult,
+        TranscriptScan, Url, Usage, UsageRow,
     };
     #[pymodule_export]
     use super::zed;
+}
+
+#[pymodule(submodule)]
+mod antigravity {
+    use super::*;
+    use tracestore::antigravity as core;
+
+    /// The conversations, and the indexes that couldn't be read with why.
+    #[pyfunction]
+    fn conversations(
+        py: Python<'_>,
+        roots: Vec<PathBuf>,
+    ) -> (Vec<ConversationInfo>, Vec<(String, String)>) {
+        let listing = py.detach(|| core::conversations(&roots));
+        let errors = listing.errors.into_iter();
+        (
+            listing
+                .conversations
+                .into_iter()
+                .map(ConversationInfo::from)
+                .collect(),
+            errors.map(|error| (error.session, error.message)).collect(),
+        )
+    }
+
+    #[pyfunction]
+    fn conversation(py: Python<'_>, roots: Vec<PathBuf>, id: &str) -> Option<ConversationInfo> {
+        let info = py.detach(|| core::conversation(&roots, id));
+        info.map(ConversationInfo::from)
+    }
+
+    #[pyfunction]
+    fn read(py: Python<'_>, path: PathBuf) -> PyResult<Session> {
+        let session = py.detach(|| core::read(&path)).map_err(raise)?;
+        Session::new(py, session)
+    }
+
+    #[pyfunction]
+    #[pyo3(signature = (paths, *, mentions=None, contains=None, role=None, since=None, until=None))]
+    fn read_many(
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        mentions: Option<String>,
+        contains: Option<String>,
+        role: Option<&str>,
+        since: Option<Timestamp>,
+        until: Option<Timestamp>,
+    ) -> PyResult<Batch> {
+        let filter = filter(mentions, contains, role, since, until)?;
+        Batch::new(py, py.detach(|| core::read_many(&paths, &filter)))
+    }
+
+    #[pyfunction]
+    fn find_message(
+        py: Python<'_>,
+        roots: Vec<PathBuf>,
+        id: &str,
+    ) -> PyResult<Option<(String, Message)>> {
+        let found = py
+            .detach(|| core::find_message(&roots, id))
+            .map_err(raise)?;
+        found
+            .map(|(conversation, message)| Ok((conversation, Message::new(py, message)?)))
+            .transpose()
+    }
+
+    #[pyfunction]
+    fn scan(py: Python<'_>, paths: Vec<PathBuf>) -> Vec<Option<TranscriptScan>> {
+        let scans = py.detach(|| core::scan(&paths));
+        scans
+            .into_iter()
+            .map(|scan| scan.map(TranscriptScan::from))
+            .collect()
+    }
+
+    #[pyfunction]
+    fn usage(py: Python<'_>, paths: Vec<PathBuf>, since: Timestamp) -> Vec<UsageRow> {
+        let rows = py.detach(|| core::usage(&paths, since));
+        rows.into_iter().map(UsageRow::from).collect()
+    }
 }
 
 #[pymodule(submodule)]
@@ -218,9 +300,9 @@ mod codex {
     }
 
     #[pyfunction]
-    fn usage(py: Python<'_>, paths: Vec<PathBuf>, since: Timestamp) -> PyResult<Vec<UsageRow>> {
-        let rows = py.detach(|| core::usage(&paths, since)).map_err(raise)?;
-        Ok(rows.into_iter().map(UsageRow::from).collect())
+    fn usage(py: Python<'_>, paths: Vec<PathBuf>, since: Timestamp) -> Vec<UsageRow> {
+        let rows = py.detach(|| core::usage(&paths, since));
+        rows.into_iter().map(UsageRow::from).collect()
     }
 }
 

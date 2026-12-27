@@ -187,6 +187,7 @@ fn reads_files_and_odd_blocks() {
         Part::Content(vec![Content::Url {
             kind: UrlKind::Image,
             url: "https://x/y.png".into(),
+            media_type: None,
         }]),
         Part::Content(vec![Content::FileRef {
             id: "f1".into(),

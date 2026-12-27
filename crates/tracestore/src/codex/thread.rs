@@ -404,10 +404,10 @@ fn content(block: &Block<'_>) -> Option<Content> {
     if let Some(text) = &block.text {
         (!text.is_empty()).then(|| Content::Text(text.to_string()))
     } else if let Some(url) = &block.image_url {
-        url_content(url, UrlKind::Image)
+        url_content(url, UrlKind::Image, None)
     } else if let Some(url) = &block.audio_url {
         // Always inline: there is no kind for the URL of another one
-        url_content(url, UrlKind::Document)
+        url_content(url, UrlKind::Document, None)
     } else {
         block.file_id.as_ref().map(|id| Content::FileRef {
             id: id.to_string(),

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString};
-use tracestore::{UrlKind, claude, codex, opencode, zed};
+use tracestore::{UrlKind, antigravity, claude, codex, opencode, zed};
 
 use crate::json;
 
@@ -71,6 +71,7 @@ pub struct Binary {
 pub struct Url {
     kind: &'static str,
     url: Py<PyString>,
+    media_type: Option<Py<PyString>>,
 }
 
 #[pyclass(frozen, get_all, module = "tracestore")]
@@ -173,6 +174,28 @@ pub struct OpenCodeSession {
 }
 
 #[pyclass(frozen, get_all, module = "tracestore")]
+pub struct ConversationInfo {
+    id: String,
+    title: Option<String>,
+    folders: Vec<String>,
+    updated_at: Option<Timestamp>,
+    parent_id: Option<String>,
+    is_subagent: bool,
+    subagent: Option<String>,
+    steps: u64,
+    transcript: Option<PathBuf>,
+    short_transcript: Option<PathBuf>,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct TranscriptScan {
+    steps: u64,
+    messages: u64,
+    started_at: Option<Timestamp>,
+    updated_at: Option<Timestamp>,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
 pub struct ThreadUsage {
     id: String,
     updated_at: Option<Timestamp>,
@@ -188,7 +211,7 @@ described! {
     ToolResult(call_id, name, content, is_error);
     Content(items);
     Binary(media_type, data);
-    Url(kind, url);
+    Url(kind, url, media_type);
     FileRef(id, name);
     Usage(input, output, cache_read, cache_write);
     Message(id, parent_id, role, timestamp, model, stop_reason, usage, text, parts);
@@ -198,6 +221,8 @@ described! {
     CodexThread(id, path, title, cwd, started_at, updated_at, parent_id, forked_from);
     OpenCodeSession(id, title, cwd, created_at, updated_at, archived_at, parent_id, forked_from, model, usage, cost);
     ThreadInfo(id, title, created_at, updated_at, parent_id);
+    ConversationInfo(id, title, folders, updated_at, parent_id, is_subagent, subagent, steps, transcript, short_transcript);
+    TranscriptScan(steps, messages, started_at, updated_at);
     UsageRow(hour, model, responses, usage);
     ThreadUsage(id, updated_at, model, message_count, usage);
 }
@@ -237,14 +262,21 @@ fn contents(py: Python<'_>, items: Vec<tracestore::Content>) -> PyResult<Py<PyLi
                 media_type: text(py, &media_type),
                 data: PyBytes::new(py, &data).unbind(),
             })?,
-            Item::Url { kind, url } => {
+            Item::Url {
+                kind,
+                url,
+                media_type,
+            } => {
                 let kind = match kind {
                     UrlKind::Image => "image",
+                    UrlKind::Audio => "audio",
+                    UrlKind::Video => "video",
                     UrlKind::Document => "document",
                 };
                 list.append(Url {
                     kind,
                     url: text(py, &url),
+                    media_type: some_text(py, media_type.as_ref()),
                 })?;
             }
             Item::FileRef { id, name } => {
@@ -424,6 +456,34 @@ impl From<opencode::SessionInfo> for OpenCodeSession {
             model: info.model,
             usage: info.usage.into(),
             cost: info.cost,
+        }
+    }
+}
+
+impl From<antigravity::ConversationInfo> for ConversationInfo {
+    fn from(info: antigravity::ConversationInfo) -> Self {
+        Self {
+            id: info.id,
+            title: info.title,
+            folders: info.folders,
+            updated_at: info.updated_at,
+            parent_id: info.parent_id,
+            is_subagent: info.is_subagent,
+            subagent: info.subagent,
+            steps: info.steps,
+            transcript: info.transcript,
+            short_transcript: info.short_transcript,
+        }
+    }
+}
+
+impl From<antigravity::Scan> for TranscriptScan {
+    fn from(scan: antigravity::Scan) -> Self {
+        Self {
+            steps: scan.steps,
+            messages: scan.messages,
+            started_at: scan.started_at,
+            updated_at: scan.updated_at,
         }
     }
 }

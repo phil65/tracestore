@@ -2,6 +2,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, final
 
+antigravity: Any
 claude: Any
 codex: Any
 opencode: Any
@@ -65,11 +66,14 @@ class Binary:
 
 @final
 class Url:
-    __match_args__ = ("kind", "url")
+    __match_args__ = ("kind", "url", "media_type")
     @property
-    def kind(self) -> Literal["image", "document"]: ...
+    def kind(self) -> Literal["image", "audio", "video", "document"]: ...
     @property
     def url(self) -> str: ...
+    @property
+    def media_type(self) -> str | None:
+        """If the agent stored it."""
 
 @final
 class FileRef:
@@ -256,3 +260,64 @@ class ThreadUsage:
     def message_count(self) -> int: ...
     @property
     def usage(self) -> Usage: ...
+
+@final
+class ConversationInfo:
+    """A conversation of Antigravity's.
+
+    ``folders`` starts with the working directory. ``transcript`` is the one to read, None if
+    there is none (old versions wrote none); ``short_transcript``, with long texts shortened,
+    is enough for ``scan`` and ``usage``. If no index has a subagent's conversation, its
+    parent isn't known.
+    """
+
+    __match_args__ = (
+        "id",
+        "title",
+        "folders",
+        "updated_at",
+        "parent_id",
+        "is_subagent",
+        "subagent",
+        "steps",
+        "transcript",
+        "short_transcript",
+    )
+    @property
+    def id(self) -> str: ...
+    @property
+    def title(self) -> str | None: ...
+    @property
+    def folders(self) -> list[str]: ...
+    @property
+    def updated_at(self) -> datetime | None: ...
+    @property
+    def parent_id(self) -> str | None: ...
+    @property
+    def is_subagent(self) -> bool: ...
+    @property
+    def subagent(self) -> str | None: ...
+    @property
+    def steps(self) -> int: ...
+    @property
+    def transcript(self) -> Path | None: ...
+    @property
+    def short_transcript(self) -> Path | None: ...
+
+@final
+class TranscriptScan:
+    """What a pass over a transcript tells.
+
+    ``messages`` counts the prompts and each of the model's answers, of which a
+    :class:`Message` can have several.
+    """
+
+    __match_args__ = ("steps", "messages", "started_at", "updated_at")
+    @property
+    def steps(self) -> int: ...
+    @property
+    def messages(self) -> int: ...
+    @property
+    def started_at(self) -> datetime | None: ...
+    @property
+    def updated_at(self) -> datetime | None: ...
