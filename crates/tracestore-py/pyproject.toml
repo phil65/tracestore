@@ -25,6 +25,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/phil65/tracestore"
 Repository = "https://github.com/phil65/tracestore"
+"Spec: Zed threads" = "https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs"
 
 [dependency-groups]
 dev = ["pytest>=9.0"]

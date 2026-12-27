@@ -12,6 +12,13 @@ Both read into the same classes: a `Session` with `Message`s, whose `parts` are 
 tool calls, tool results and files. There is no index, cache or database of its own, and the
 agents' files are only read.
 
+## Install
+
+```bash
+uv add tracestore      # or: pip install tracestore
+cargo add tracestore
+```
+
 ## Python
 
 ```python

@@ -61,7 +61,7 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
 
 ## Releasing
 
-Not published yet. One version for both crates: `[workspace.package] version` in `Cargo.toml`.
+One version for both crates: `[workspace.package] version` in `Cargo.toml`.
 Bump, `cargo update -w`, commit, tag `vX.Y.Z`, push, publish a GitHub release for the tag: that
 runs `release_python.yml` (PyPI, Trusted Publishing) and `release_crates.yml` (crates.io, OIDC).
-Pushing and releasing need the owner's OK; the first publish on crates.io needs their login.
+Releasing needs the owner's OK. agentpool depends on this package: check its storage tests first.
