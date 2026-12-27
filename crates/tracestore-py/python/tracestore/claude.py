@@ -66,12 +66,15 @@ def session_infos(
 
 
 def by_start(paths: Sequence[StrPath]) -> list[tuple[Path, datetime | None]]:
-    """The transcripts with messages and when they started, the last started first."""
+    """The transcripts with messages and when they started, the last started first.
+
+    Those that can't be read are among them, without a time: reading them tells why.
+    """
     return _native.by_start(paths)
 
 
 def containing(paths: Sequence[StrPath], text: str) -> list[Path]:
-    """The transcripts that have ``text`` anywhere in their JSON (a message's ID, say)."""
+    """The transcripts that have ``text`` in a line, as it is stored (with JSON's escapes)."""
     return _native.containing(paths, text)
 
 

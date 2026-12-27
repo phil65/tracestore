@@ -19,7 +19,7 @@ _native = _tracestore.zed
 def threads(
     db: StrPath, *, since: datetime | None = None, limit: int | None = None
 ) -> list[ThreadInfo]:
-    """The threads, the last updated first. None if there is no database.
+    """The threads, the last updated first. An empty list if there is no database.
 
     Raises:
         OSError: If the database can't be read (that goes for every function here)

@@ -397,3 +397,121 @@ fn usage_counts_a_response_once() {
         []
     );
 }
+
+#[test]
+fn links_lead_through_lines_without_content() {
+    let mut empty = answer("a1", Some("u1"), 2, "");
+    empty["message"]["content"] = Value::Null;
+    let session = read(&[
+        user("u1", None, 0, "one"),
+        user("rewound", Some("u1"), 1, "gone"),
+        empty,
+        json!({"type": "system", "subtype": "turn_duration", "timestamp": time(3)}),
+        user("u2", Some("a1"), 4, "two"),
+    ]);
+    assert_eq!(ids(&session), ["u1", "u2"]);
+}
+
+#[test]
+fn all_messages_if_one_has_no_id() {
+    let mut nameless = user("x", Some("u1"), 1, "who?");
+    nameless.as_object_mut().unwrap().remove("uuid");
+    let session = read(&[
+        user("u1", None, 0, "one"),
+        nameless,
+        user("u2", Some("u1"), 2, "two"),
+    ]);
+    assert_eq!(session.messages.len(), 3);
+}
+
+#[test]
+fn finds_results_that_follow_another_or_come_with_text() {
+    let call = |id: &str, parent: &str, second| {
+        let content = json!([{"type": "tool_use", "id": format!("call_{id}"), "name": "ls",
+            "input": {}}]);
+        let mut line = line("assistant", id, Some(parent), second, content);
+        line["message"]["id"] = json!("same");
+        line
+    };
+    let result = |id: &str, parent: &str, second, call: &str, more: Option<&str>| {
+        let mut content =
+            vec![json!({"type": "tool_result", "tool_use_id": call, "content": "ok"})];
+        content.extend(more.map(|text| json!({"type": "text", "text": text})));
+        line("user", id, Some(parent), second, Value::Array(content))
+    };
+    let session = read(&[
+        user("u", None, 0, "go"),
+        call("a1", "u", 1),
+        call("a2", "a1", 2),
+        call("a3", "a2", 3),
+        result("r1", "a1", 4, "call_a1", Some("a reminder")),
+        result("r2", "r1", 5, "call_a2", None),
+        result("r3", "a3", 6, "call_a3", None),
+        answer("end", Some("r3"), 7, "done"),
+    ]);
+    assert_eq!(
+        ids(&session),
+        ["u", "a1", "a2", "a3", "r1", "r2", "r3", "end"]
+    );
+}
+
+#[test]
+fn usage_goes_by_time_not_by_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |id: &str, time: &str| {
+        let mut line = answer(id, None, 0, "x");
+        line["timestamp"] = json!(time);
+        line
+    };
+    let paths = [write(
+        dir.path(),
+        "s",
+        &[
+            at("early", "2026-12-01T10:00:00.100Z"),
+            at("east", "2026-12-01T11:30:00+02:00"),
+            at("west", "2026-12-01T06:00:00-05:00"),
+            at("odd", "unknown"),
+        ],
+    )];
+    let since = "2026-12-01T10:00:00.500Z".parse().unwrap();
+    let rows = claude::usage(&paths, since).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].hour.as_str(), rows[0].responses),
+        ("2026-12-01T11", 1)
+    );
+}
+
+#[test]
+fn ids_with_escapes_and_messages_without_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut nameless = user("a\"b\u{e9}", None, 0, "hi");
+    nameless["timestamp"] = Value::Null;
+    let odd = write(dir.path(), "odd", &[nameless.clone()]);
+    let text = fs::read_to_string(&odd)
+        .unwrap()
+        .replace('\u{e9}', "\\u00e9");
+    fs::write(&odd, text).unwrap();
+    let paths = [odd];
+    let found = claude::find_message(&paths, "a\"b\u{e9}").unwrap().unwrap();
+    assert_eq!(found.1.text, "hi");
+    assert_eq!(
+        claude::ancestry(&paths, "a\"b\u{e9}", None).unwrap().len(),
+        1
+    );
+    let infos = claude::session_infos(&paths, None, None).unwrap();
+    assert_eq!((infos[0].started_at, infos[0].message_count), (None, 1));
+
+    let mut last = user("u3", Some("u2"), 9, "c");
+    last["timestamp"] = json!("invalid");
+    let lines = [nameless, user("u2", None, 5, "b"), last];
+    let paths = [write(dir.path(), "times", &lines)];
+    let info = &claude::session_infos(&paths, None, None).unwrap()[0];
+    let session = claude::read(&paths[0]).unwrap();
+    let expected = Some(time(5).parse().unwrap());
+    assert_eq!((info.started_at, info.updated_at), (expected, expected));
+    assert_eq!(
+        (session.started_at, session.updated_at),
+        (expected, expected)
+    );
+}

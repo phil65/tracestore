@@ -27,7 +27,7 @@ pub struct SessionInfo {
 
 /// The fields of a message line that the ends of a transcript are read for.
 struct Line {
-    timestamp: Option<String>,
+    timestamp: Option<Timestamp>,
     cwd: Option<String>,
 }
 
@@ -77,15 +77,19 @@ pub fn session_infos(
 }
 
 /// `paths` by the time of their first message, the last started first. Transcripts without
-/// messages are left out.
+/// messages are left out, those that can't be read aren't: reading them tells why.
 #[must_use]
 pub fn by_start(paths: &[PathBuf]) -> Vec<(PathBuf, Option<Timestamp>)> {
     let mut starts: Vec<(PathBuf, Option<Timestamp>)> = paths
         .par_iter()
         .filter_map(|path| {
             let first =
-                first_line(&mut BufReader::new(File::open(path).ok()?), |_| true).ok()??;
-            Some((path.clone(), first.timestamp.as_deref().and_then(timestamp)))
+                File::open(path).and_then(|file| first_line(&mut BufReader::new(file), |_| true));
+            let start = match first {
+                Ok(line) => line?.timestamp,
+                Err(_) => None,
+            };
+            Some((path.clone(), start))
         })
         .collect();
     let now = Timestamp::now();
@@ -103,8 +107,15 @@ fn ends(path: &Path) -> std::io::Result<Option<SessionInfo>> {
 
     file.rewind()?;
     let mut reader = BufReader::with_capacity(1 << 16, &file);
-    let Some(first) = first_line(&mut reader, |line| line.timestamp.is_some())? else {
-        return Ok(None);
+    let first = match first_line(&mut reader, |line| line.timestamp.is_some())? {
+        Some(line) => line,
+        None => {
+            reader.rewind()?;
+            match first_line(&mut reader, |_| true)? {
+                Some(line) => line,
+                None => return Ok(None),
+            }
+        }
     };
     let cwd = match first.cwd {
         Some(cwd) => Some(cwd),
@@ -113,7 +124,6 @@ fn ends(path: &Path) -> std::io::Result<Option<SessionInfo>> {
             first_line(&mut reader, |line| line.cwd.is_some())?.and_then(|line| line.cwd)
         }
     };
-    let started_at = first.timestamp.as_deref().and_then(timestamp);
 
     let size = file.seek(SeekFrom::End(0))?;
     let mut tail = Vec::new();
@@ -129,8 +139,8 @@ fn ends(path: &Path) -> std::io::Result<Option<SessionInfo>> {
             &String::from_utf8_lossy(&tail),
         ),
         cwd,
-        started_at,
-        updated_at: last.as_deref().and_then(timestamp).or(started_at),
+        started_at: first.timestamp,
+        updated_at: last.or(first.timestamp),
         message_count: 0,
     }))
 }
@@ -143,7 +153,7 @@ fn message_line(line: &[u8], prefilter: &Prefilter) -> Option<Line> {
         let entry: super::Entry<'_> = sonic_rs::from_slice(line).ok()?;
         let wanted = entry.is("user") || entry.is("assistant");
         wanted.then(|| Line {
-            timestamp: entry.timestamp.map(std::borrow::Cow::into_owned),
+            timestamp: entry.timestamp.as_deref().and_then(timestamp),
             cwd: entry.cwd.map(std::borrow::Cow::into_owned),
         })
     };
@@ -167,8 +177,8 @@ fn first_line(
     }
 }
 
-/// The time of the last message, read from the end of a file.
-fn last_time(file: &mut File, size: u64) -> std::io::Result<Option<String>> {
+/// The time of the last message that has one, read from the end of a file.
+fn last_time(file: &mut File, size: u64) -> std::io::Result<Option<Timestamp>> {
     const STEP: u64 = 1 << 16;
     let prefilter = Prefilter::new(&MESSAGES);
     let mut position = size;
@@ -192,7 +202,7 @@ fn last_time(file: &mut File, size: u64) -> std::io::Result<Option<String>> {
     Ok(joined_time(&mut pieces, &prefilter))
 }
 
-fn joined_time(pieces: &mut Vec<Vec<u8>>, prefilter: &Prefilter) -> Option<String> {
+fn joined_time(pieces: &mut Vec<Vec<u8>>, prefilter: &Prefilter) -> Option<Timestamp> {
     let line: Vec<u8> = pieces.drain(..).rev().flatten().collect();
     message_line(line.trim_ascii(), prefilter)?.timestamp
 }

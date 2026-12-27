@@ -7,16 +7,20 @@ const MAX_CHARS: usize = 60;
 /// The last title the user gave, else the last one Claude generated, a summary, or the first
 /// prompt. Shortened for display.
 pub(super) fn title(head: &str, tail: &str) -> Option<String> {
-    let filled = |text: Option<String>| text.filter(|text| !text.is_empty());
-    let last = |key| filled(last_field(tail, key)).or_else(|| filled(last_field(head, key)));
-    // Only summary lines: others have a "summary" key too
-    let summary = || {
-        head.split('\n')
-            .find(|line| line.starts_with(r#"{"type":"summary""#))
+    let last = |kind, key| {
+        let last = |text: &str| {
+            text.split('\n')
+                .rev()
+                .find_map(|line| field(line, kind, key))
+        };
+        last(tail).or_else(|| last(head))
     };
-    let title = last("customTitle")
-        .or_else(|| last("aiTitle"))
-        .or_else(|| filled(last_field(summary()?, "summary")))
+    let title = last("custom-title", "customTitle")
+        .or_else(|| last("ai-title", "aiTitle"))
+        .or_else(|| {
+            let mut lines = head.split('\n');
+            lines.find_map(|line| field(line, "summary", "summary"))
+        })
         .or_else(|| first_prompt(head))?;
     let mut chars = title.char_indices();
     Some(match chars.nth(MAX_CHARS) {
@@ -25,28 +29,20 @@ pub(super) fn title(head: &str, tail: &str) -> Option<String> {
     })
 }
 
-/// The last value of a string field, found without parsing (the text can start within a line).
-fn last_field(text: &str, key: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut found = None;
-    for pattern in [format!("\"{key}\":\""), format!("\"{key}\": \"")] {
-        let finder = memchr::memmem::Finder::new(&pattern);
-        let mut from = 0;
-        while let Some(at) = bytes.get(from..).and_then(|rest| finder.find(rest)) {
-            let start = from + at + pattern.len();
-            let mut end = start;
-            while end < bytes.len() && bytes[end] != b'"' {
-                end += if bytes[end] == b'\\' { 2 } else { 1 };
-            }
-            if end < bytes.len() {
-                let raw = &text[start..end];
-                let quoted = &text[start - 1..=end];
-                found = Some(serde_json::from_str(quoted).unwrap_or_else(|_| raw.to_owned()));
-            }
-            from = end + 1;
-        }
+/// The text of a field in a line of this kind. Messages can have such keys too, in the
+/// arguments of a tool, say. The line can be cut off: then it's none.
+fn field(line: &str, kind: &str, key: &str) -> Option<String> {
+    // Long lines are messages: they aren't parsed just to see that
+    let start = &line.as_bytes()[..line.len().min(200)];
+    memchr::memmem::find(start, kind.as_bytes())?;
+    let mut entry: serde_json::Value = serde_json::from_str(line).ok()?;
+    if entry["type"] != kind {
+        return None;
     }
-    found
+    match entry[key].take() {
+        serde_json::Value::String(text) if !text.is_empty() => Some(text),
+        _ => None,
+    }
 }
 
 fn first_prompt(head: &str) -> Option<String> {
@@ -128,11 +124,18 @@ mod tests {
             r#"{"type":"user","message":{"content":[{"type":"text","text":"Fix\nthe \"parser\""}]}}"#,
         );
         assert_eq!(title(head, head).unwrap(), "Fix the \"parser\"");
-        let tail = r#"{"aiTitle":"AI"}{"customTitle":"old"}{"customTitle": "m\u00edne"}"#;
-        assert_eq!(title(head, tail).unwrap(), "míne");
-        assert_eq!(title(head, r#"{"aiTitle":"AI"}"#).unwrap(), "AI");
-        assert_eq!(title(r#"{"aiTitle":"cut o"#, r#"{"aiTitle":"cut o\"#), None);
-        let long = format!(r#"{{"aiTitle":"{}"}}"#, "é".repeat(61));
+        let custom = |title: &str| format!(r#"{{"type":"custom-title","customTitle":{title}}}"#);
+        let ai = r#"{"type":"ai-title","aiTitle":"AI"}"#;
+        let spaced = r#"{"type": "custom-title", "customTitle": "older"}"#;
+        let tail = [spaced, &custom(r#""m\u00edne""#), &custom(r#""""#), ai].join("\n");
+        assert_eq!(title(head, &tail).unwrap(), "míne");
+        assert_eq!(title(head, spaced).unwrap(), "older");
+        let call = r#"{"type":"assistant","message":{"input":{"customTitle":"custom-title"}}}"#;
+        assert_eq!(title(head, &format!("{ai}\n{call}")).unwrap(), "AI");
+        assert_eq!(title(&ai[..25], &ai[5..]), None);
+        let summary = r#"{"type":"summary","summary":"Before","leafUuid":"x"}"#;
+        assert_eq!(title(&format!("{summary}\n{head}"), "").unwrap(), "Before");
+        let long = ai.replace("AI", &"é".repeat(61));
         assert_eq!(title("", &long).unwrap(), format!("{}...", "é".repeat(60)));
     }
 }

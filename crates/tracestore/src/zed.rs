@@ -61,6 +61,7 @@ struct Thread<'a> {
     model: Option<Model<'a>>,
     #[serde(deserialize_with = "object")]
     cumulative_token_usage: Option<TokenUsage>,
+    /// The one field that must be as expected: a thread in a new format is an error, not empty.
     #[serde(borrow)]
     messages: Vec<Maybe<RawMessage<'a>>>,
 }
@@ -654,7 +655,12 @@ pub fn find_message(
 }
 
 fn open(db: &Path) -> Result<Option<Connection>, Error> {
-    if !db.exists() {
+    // An error if it can't be told, in a directory without access, say
+    let exists = db.try_exists().map_err(|source| Error::Io {
+        path: db.to_owned(),
+        source,
+    })?;
+    if !exists {
         return Ok(None);
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;

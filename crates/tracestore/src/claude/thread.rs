@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use super::raw::{Entry, parse};
 
@@ -31,17 +31,15 @@ pub(super) fn conversation<'e, 'a>(
     if messages.iter().any(|m| {
         // agentpool used to write only the answers, without links
         m.parent_uuid.is_none()
+            || m.uuid.is_none()
             || (m.version.as_deref() == Some(AGENTPOOL)
                 && m.entrypoint.as_deref() != Some(AGENTPOOL))
     }) {
         return messages;
     }
-    let chain: Vec<&Entry<'a>> = entries
-        .iter()
-        .filter(|e| e.is_message() || e.is("system"))
-        .collect();
-    let mut index: IndexMap<&str, Node<'e, 'a>> = IndexMap::with_capacity(chain.len());
-    for entry in &chain {
+    // Also the user and assistant lines without content: links lead through them
+    let mut index: IndexMap<&str, Node<'e, 'a>> = IndexMap::with_capacity(entries.len());
+    for entry in entries.iter().filter(|e| e.uuid.is_some()) {
         index.insert(
             entry.id(),
             Node {
@@ -168,6 +166,7 @@ fn resolve<'e>(index: &IndexMap<&'e str, Node<'e, '_>>) -> Option<Vec<&'e str>> 
 
 /// Put back the calls and results of parallel tool calls. A response has a line per block and
 /// each result links to the line of its call, so a walk up the links sees one of them only.
+/// A result is looked for by its link, the call it names as its source, and its call's ID.
 fn recover_parallel_calls<'e>(
     index: &IndexMap<&'e str, Node<'e, '_>>,
     thread: Vec<&'e str>,
@@ -188,6 +187,19 @@ fn recover_parallel_calls<'e>(
     }
     let mut siblings: HashMap<&str, Vec<(&'e str, &Entry<'_>)>> = HashMap::new();
     let mut results: HashMap<&str, Vec<(&'e str, &Entry<'_>)>> = HashMap::new();
+    // Call ID -> the line with the call, None if several responses have one with this ID
+    let mut callers: HashMap<&str, Option<&Entry<'_>>> = HashMap::new();
+    for entry in index
+        .values()
+        .map(|n| n.entry)
+        .filter(|e| e.is("assistant"))
+    {
+        for call in calls(entry) {
+            let caller = callers.entry(call).or_insert(Some(entry));
+            let same = caller.is_some_and(|c| c.response_id() == entry.response_id());
+            *caller = same.then_some(entry);
+        }
+    }
     for (id, node) in index {
         let entry = node.entry;
         if entry.is("assistant") {
@@ -196,16 +208,13 @@ fn recover_parallel_calls<'e>(
             }
         } else if is_tool_result(entry) && !on_thread.contains(id) {
             let parent = node.parent.as_deref();
-            let source = entry
-                .source_assistant
-                .as_deref()
-                .filter(|s| Some(*s) != parent);
-            for parent in [parent, source]
-                .into_iter()
-                .flatten()
-                .filter(|p| !p.is_empty())
-            {
-                results.entry(parent).or_default().push((id, entry));
+            let source = entry.source_assistant.as_deref();
+            let callers = answered_calls(entry)
+                .filter_map(|call| callers.get(call).copied().flatten())
+                .map(Entry::id);
+            let places: IndexSet<&str> = parent.into_iter().chain(source).chain(callers).collect();
+            for place in places.into_iter().filter(|place| !place.is_empty()) {
+                results.entry(place).or_default().push((id, entry));
             }
         }
     }
@@ -252,12 +261,9 @@ fn recover_parallel_calls<'e>(
     complete
 }
 
+/// Other blocks can come with the result (a reminder, say).
 fn is_tool_result(entry: &Entry<'_>) -> bool {
-    let has_blocks = entry
-        .message
-        .as_ref()
-        .is_some_and(|m| matches!(m.content, super::raw::Body::Blocks(_)));
-    entry.is("user") && has_blocks && entry.blocks().iter().all(|b| b.is("tool_result"))
+    entry.is("user") && entry.blocks().iter().any(|b| b.is("tool_result"))
 }
 
 fn calls<'e>(entry: &'e Entry<'_>) -> impl Iterator<Item = &'e str> {

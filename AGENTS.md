@@ -49,8 +49,8 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
 - **Nothing is written**, and a database is opened read-only as the live one it is (Zed may
   be writing, so no `immutable`).
 - The interpreter is released while reading (`py.detach`).
-- A message by its ID, `containing` and `mentions` go through JSON's escapes: prefilters only
-  use what a match implies.
+- **A prefilter on raw JSON only uses what a match implies**: escapes can hide a text. IDs are
+  searched raw only if no writer escapes them (`with_id`); `containing` is the raw search itself.
 
 ## Specs
 

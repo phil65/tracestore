@@ -121,7 +121,12 @@ def test_lists_and_searches_transcripts(transcript: Path) -> None:
     [info] = claude.session_infos(paths)
     assert (info.path, info.cwd, info.message_count) == (transcript, "/work", 3)
     assert claude.session_infos(paths, cwd="/other") == []
-    assert [path for path, _ in claude.by_start(paths)] == [transcript]
+    assert dict(claude.by_start(paths)) == {
+        transcript: datetime(2026, 12, 1, 10, 0, 0, 250_000, tzinfo=UTC),
+        paths[1]: None,
+    }
+    [(broken, _)] = claude.read_many(paths).errors
+    assert broken == str(paths[1])
     assert claude.containing(paths, '"a1"') == [transcript]
     found = claude.find_message(paths, "a1")
     assert found is not None

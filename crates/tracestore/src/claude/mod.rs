@@ -96,8 +96,8 @@ fn read_matching(
     Ok(Some(Session {
         key: path.to_string_lossy().into_owned(),
         title: title::title(&head(&data), &tail(&data)),
-        started_at: all().next().and_then(time),
-        updated_at: all().next_back().and_then(time),
+        started_at: all().find_map(time),
+        updated_at: all().rev().find_map(time),
         messages,
         usage,
         skipped,
@@ -151,7 +151,7 @@ fn read_error(path: &Path, error: &Error) -> ReadError {
 /// # Errors
 /// If the search fails. Transcripts that can't be read are passed over.
 pub fn find_message(paths: &[PathBuf], id: &str) -> Result<Option<(PathBuf, Message)>, Error> {
-    for path in containing(paths, id)? {
+    for path in with_id(paths, id)? {
         let Ok(data) = raw::read(&path) else { continue };
         let mut repaired = Vec::new();
         let (entries, _) = parse(&lines(&data), &MESSAGES, &mut repaired);
@@ -163,7 +163,18 @@ pub fn find_message(paths: &[PathBuf], id: &str) -> Result<Option<(PathBuf, Mess
     Ok(None)
 }
 
-/// The transcripts with `text` in them (a message's ID, say), in the order given.
+/// The transcripts that can have a message with this ID.
+fn with_id(paths: &[PathBuf], id: &str) -> Result<Vec<PathBuf>, Error> {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte);
+    if id.bytes().all(plain) {
+        containing(paths, id)
+    } else {
+        Ok(paths.to_owned()) // JSON can have it with escapes
+    }
+}
+
+/// The transcripts with `text` in a line as it is stored (with JSON's escapes, that is), in the
+/// order given.
 ///
 /// # Errors
 /// If the search fails.
@@ -207,7 +218,7 @@ pub fn ancestry(
         .filter(|id| !id.is_empty() && !seen.contains(id))
     {
         if !chains.places.contains_key(&id) {
-            for path in containing(paths, &id)? {
+            for path in with_id(paths, &id)? {
                 chains.add(&path);
                 if chains.places.contains_key(&id) {
                     break;
@@ -320,7 +331,12 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let since = since.strftime("%Y-%m-%dT%H:%M:%S").to_string();
+    // Rules out most lines; a time can be of another zone, up to a day apart
+    let earliest = since
+        .checked_sub(jiff::SignedDuration::from_hours(48))
+        .unwrap_or(Timestamp::MIN)
+        .strftime("%Y-%m-%d")
+        .to_string();
     let time = Expr::field("timestamp");
     let tokens = |name: &str| Expr::field(&format!("message.usage.{name}"));
     let query = SelectQuery {
@@ -328,13 +344,13 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
             Expr::field("type")
                 .eq("assistant")
                 .and(Expr::field("message.type").eq("message"))
-                .and(time.clone().slice(0, Some(19)).gte(since)),
+                .and(time.clone().slice(0, Some(10)).gte(earliest)),
         ),
         select: [
             ("file", Expr::File),
             ("id", Expr::field("message.id")),
             ("model", Expr::field("message.model")),
-            ("hour", time.slice(0, Some(13))),
+            ("time", time),
             ("input", tokens("input_tokens")),
             ("output", tokens("output_tokens")),
             ("read", tokens("cache_read_input_tokens")),
@@ -345,11 +361,15 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         .collect(),
     };
     let mut rows: IndexMap<(String, Option<String>), (u64, Usage)> = IndexMap::new();
-    let mut add = |[_, _, model, hour, input, output, read, write]: [Value; 8]| {
-        let (Value::String(hour), model) = (hour, string(model)) else {
+    let mut add = |[_, _, model, time, input, output, read, write]: [Value; 8]| {
+        let Some(time) = string(time)
+            .and_then(|time| timestamp(&time))
+            .filter(|time| *time >= since)
+        else {
             return;
         };
-        let row = rows.entry((hour, model)).or_default();
+        let hour = time.strftime("%Y-%m-%dT%H").to_string();
+        let row = rows.entry((hour, string(model))).or_default();
         row.0 += 1;
         row.1 += Usage {
             input: number(&input),
