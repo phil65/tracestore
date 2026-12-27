@@ -1,0 +1,14 @@
+/target
+**/*.rs.bk
+.DS_Store
+*.so
+*.pyd
+*.dylib
+dist/
+__pycache__/
+*.pyc
+.venv/
+.venv-*/
+.pytest_cache/
+.ruff_cache/
+crates/tracestore-py/uv.lock

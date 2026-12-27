@@ -1,0 +1,212 @@
+"""The bindings: classes, conversions and errors. What is read is tested in Rust."""
+
+import base64
+import json
+import sqlite3
+import threading
+from contextlib import closing
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import tracestore
+from tracestore import claude, zed
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+
+def _line(role: str, uuid: str, parent: str | None, content: Any, **message: Any) -> str:
+    entry = {
+        "type": role,
+        "uuid": uuid,
+        "parentUuid": parent,
+        "sessionId": "s",
+        "cwd": "/work",
+        "timestamp": "2026-12-01T10:00:00.250Z",
+        "message": {"role": role, "content": content, **message},
+    }
+    return json.dumps(entry) + "\n"
+
+
+@pytest.fixture
+def transcript(tmp_path: Path) -> Path:
+    image = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": base64.b64encode(PNG).decode(),
+        },
+    }
+    args = {"n": 1, "x": 1.5, "none": None, "list": [True, "ü"]}
+    call = {"type": "tool_use", "id": "c", "name": "grep", "input": args}
+    result = {"type": "tool_result", "tool_use_id": "c", "content": "found", "is_error": True}
+    usage = {
+        "input_tokens": 1,
+        "output_tokens": 2,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 4,
+    }
+    path = tmp_path / "s.jsonl"
+    path.write_text(
+        _line("user", "u1", None, [{"type": "text", "text": "Look"}, image])
+        + _line("assistant", "a1", "u1", [call], id="m1", type="message", model="opus", usage=usage)
+        + _line("user", "u2", "a1", [result]),
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.fixture
+def database(tmp_path: Path) -> Path:
+    path = tmp_path / "threads.db"
+    user = {"User": {"id": "u", "content": [{"Text": "Hello"}]}}
+    thread = {
+        "title": "T",
+        "updated_at": "2026-12-01T10:00:00Z",
+        "model": {"provider": "anthropic", "model": "opus"},
+        "cumulative_token_usage": {"input_tokens": 5},
+        "messages": [user],
+    }
+    rows = [("a", json.dumps(thread)), ("b", "{broken")]
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            "CREATE TABLE threads"
+            " (id TEXT, summary TEXT, updated_at TEXT, data_type TEXT, data BLOB)"
+        )
+        db.executemany(
+            "INSERT INTO threads VALUES (?, 'T', '2026-12-01T10:00:00Z', 'json', ?)",
+            [(thread_id, data.encode()) for thread_id, data in rows],
+        )
+        db.commit()
+    return path
+
+
+def test_a_transcripts_messages(transcript: Path) -> None:
+    session = claude.read(transcript)
+    assert session.key == str(transcript)
+    prompt, answer, returned = session.messages
+    assert (prompt.id, prompt.parent_id, prompt.role) == ("u1", None, "user")
+    assert prompt.timestamp == datetime(2026, 12, 1, 10, 0, 0, 250_000, tzinfo=UTC)
+    text, content = prompt.parts
+    assert isinstance(text, tracestore.Text)
+    assert text.text == "Look"
+    assert isinstance(content, tracestore.Content)
+    [image] = content.items
+    assert isinstance(image, tracestore.Binary)
+    assert (image.media_type, image.data) == ("image/png", PNG)
+    [call] = answer.parts
+    match call:
+        case tracestore.ToolCall(call_id, name, args):
+            assert (call_id, name) == ("c", "grep")
+            assert args["n"] == 1
+            assert args["list"] == [True, "ü"]
+            assert args["none"] is None
+        case _:
+            pytest.fail(repr(call))
+    assert (answer.model, answer.parent_id) == ("opus", "u1")
+    usage = answer.usage
+    assert (usage.input, usage.output, usage.cache_read, usage.cache_write) == (1, 2, 3, 4)
+    [result] = returned.parts
+    assert isinstance(result, tracestore.ToolResult)
+    assert (result.name, result.content, result.is_error) == ("grep", ["found"], True)
+    assert repr(result).startswith("ToolResult(call_id='c', name='grep'")
+
+
+def test_lists_and_searches_transcripts(transcript: Path) -> None:
+    paths = [transcript, transcript.with_name("missing.jsonl")]
+    [info] = claude.session_infos(paths)
+    assert (info.path, info.cwd, info.message_count) == (transcript, "/work", 3)
+    assert claude.session_infos(paths, cwd="/other") == []
+    assert [path for path, _ in claude.by_start(paths)] == [transcript]
+    assert claude.containing(paths, '"a1"') == [transcript]
+    found = claude.find_message(paths, "a1")
+    assert found is not None
+    assert (found[0], found[1].id) == (transcript, "a1")
+    assert claude.find_message(paths, "nope") is None
+    assert [m.id for _, m in claude.ancestry(paths, "a1")] == ["u1", "a1"]
+    [row] = claude.usage(paths, datetime(2026, 1, 1, tzinfo=UTC))
+    assert (row.hour, row.model, row.responses, row.usage.output) == ("2026-12-01T10", "opus", 1, 2)
+    [session] = claude.read_many(paths, mentions="LOOK").sessions
+    assert len(session.messages) == 3
+    [session] = claude.read_many(paths, contains="Look", role="user").sessions
+    assert [m.id for m in session.messages] == ["u1"]
+    assert claude.read_many(paths, contains="look").sessions == []
+
+
+def test_threads(database: Path) -> None:
+    assert {(t.id, t.title) for t in zed.threads(database)} == {("a", "T"), ("b", "T")}
+    assert zed.threads(database, since=datetime(2026, 12, 2, tzinfo=UTC)) == []
+    batch = zed.read_many(database, ["a", "b", "missing"])
+    [session] = batch.sessions
+    assert (session.key, session.messages[0].text) == ("a", "Hello")
+    [(broken, message)] = batch.errors
+    assert broken == "b"
+    assert message
+    assert zed.read(database, "missing") is None
+    [row] = zed.usage(database)
+    assert (row.id, row.model, row.message_count, row.usage.input) == ("a", "anthropic:opus", 1, 5)
+    found = zed.find_message(database, "u")
+    assert found is not None
+    assert found[0] == "a"
+
+
+def test_errors(tmp_path: Path, database: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        claude.read(tmp_path / "missing.jsonl")
+    with pytest.raises(OSError, match="b"):
+        zed.read(database, "b")
+    not_a_database = tmp_path / "text.db"
+    not_a_database.write_text("no database " * 100)
+    with pytest.raises(OSError, match="not a database"):
+        zed.threads(not_a_database)
+    assert zed.threads(tmp_path / "missing.db") == []
+    with pytest.raises(ValueError, match="role"):
+        claude.read_many([], role="system")  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+
+
+def test_times_need_a_time_zone(transcript: Path) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        claude.usage([transcript], datetime(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("18446744073709551615", 2**64 - 1),
+        ("1800000", 1_800_000),
+        ("1e400", float("inf")),
+        ("[" * 200 + "]" * 200, None),
+    ],
+)
+def test_odd_arguments_dont_lose_the_conversation(
+    tmp_path: Path, value: str, expected: object
+) -> None:
+    call = {"type": "tool_use", "id": "c", "name": "n", "input": {"value": "VALUE"}}
+    path = tmp_path / "s.jsonl"
+    path.write_text(_line("assistant", "a1", None, [call]).replace('"VALUE"', value))
+    [message] = claude.read(path).messages
+    [part] = message.parts
+    assert isinstance(part, tracestore.ToolCall)
+    if expected is None:
+        assert isinstance(part.args["value"], list)
+    else:
+        assert part.args["value"] == expected
+        assert type(part.args["value"]) is type(expected)
+
+
+def test_reads_in_several_threads(transcript: Path) -> None:
+    results: list[int] = []
+
+    def run() -> None:
+        results.extend(len(claude.read(transcript).messages) for _ in range(20))
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [3] * 80

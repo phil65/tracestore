@@ -1,0 +1,399 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use tracestore::{Content, MessageFilter, Part, Role, Session, UrlKind, claude};
+
+fn time(second: u32) -> String {
+    format!("2026-12-01T10:{:02}:{:02}.000Z", second / 60, second % 60)
+}
+
+fn line(kind: &str, id: &str, parent: Option<&str>, second: u32, content: Value) -> Value {
+    let mut message = json!({"role": kind, "content": content});
+    if kind == "assistant" {
+        message["id"] = json!(format!("msg_{id}"));
+        message["type"] = json!("message");
+        message["model"] = json!("claude-opus-5-5");
+        message["usage"] = json!({"input_tokens": 1, "output_tokens": 2,
+            "cache_read_input_tokens": 3, "cache_creation_input_tokens": 4});
+    }
+    json!({"type": kind, "uuid": id, "parentUuid": parent, "timestamp": time(second),
+        "cwd": "/work", "sessionId": "s", "message": message})
+}
+
+fn user(id: &str, parent: Option<&str>, second: u32, text: &str) -> Value {
+    line("user", id, parent, second, json!(text))
+}
+
+fn answer(id: &str, parent: Option<&str>, second: u32, text: &str) -> Value {
+    line(
+        "assistant",
+        id,
+        parent,
+        second,
+        json!([{"type": "text", "text": text}]),
+    )
+}
+
+fn write(dir: &Path, name: &str, lines: &[Value]) -> PathBuf {
+    let path = dir.join(format!("{name}.jsonl"));
+    let text: Vec<String> = lines
+        .iter()
+        .map(|l| l.as_str().map_or_else(|| l.to_string(), str::to_owned))
+        .collect();
+    fs::write(&path, text.join("\n") + "\n").unwrap();
+    path
+}
+
+fn read(lines: &[Value]) -> Session {
+    let dir = tempfile::tempdir().unwrap();
+    claude::read(&write(dir.path(), "s", lines)).unwrap()
+}
+
+fn ids(session: &Session) -> Vec<&str> {
+    session.messages.iter().map(|m| m.id.as_str()).collect()
+}
+
+#[test]
+fn leaves_out_what_was_rewound() {
+    let session = read(&[
+        user("u1", None, 0, "one"),
+        answer("a1", Some("u1"), 1, "first"),
+        user("u2", Some("a1"), 2, "rewound"),
+        answer("a2", Some("u2"), 3, "gone"),
+        user("u3", Some("a1"), 4, "instead"),
+    ]);
+    assert_eq!(ids(&session), ["u1", "a1", "u3"]);
+    assert_eq!(session.usage.output, 4); // it was used all the same
+    assert_eq!(session.title.as_deref(), Some("one"));
+}
+
+#[test]
+fn follows_links_through_other_lines() {
+    let attachment = |id: &str, parent: &str| json!({"type": "attachment", "uuid": id, "parentUuid": parent, "timestamp": time(1)});
+    let session = read(&[
+        user("u1", None, 0, "one"),
+        attachment("x1", "u1"),
+        attachment("x2", "x1"),
+        answer("a1", Some("x2"), 2, "first"),
+    ]);
+    assert_eq!(ids(&session), ["u1", "a1"]);
+}
+
+#[test]
+fn all_messages_if_the_thread_is_broken() {
+    let session = read(&[
+        user("u1", None, 0, "one"),
+        answer("a1", Some("lost"), 1, "first"),
+    ]);
+    assert_eq!(ids(&session), ["u1", "a1"]);
+}
+
+#[test]
+fn links_in_a_circle_end() {
+    let session = read(&[
+        user("u1", Some("a1"), 0, "one"),
+        answer("a1", Some("u1"), 1, "first"),
+        json!({"type": "attachment", "uuid": "x", "parentUuid": "y"}),
+        json!({"type": "attachment", "uuid": "y", "parentUuid": "x"}),
+        user("u2", Some("x"), 2, "two"),
+    ]);
+    assert_eq!(session.messages.len(), 3);
+}
+
+#[test]
+fn starts_at_a_compaction_with_the_messages_it_kept() {
+    let session = read(&[
+        user("u1", None, 0, "old"),
+        answer("a1", Some("u1"), 1, "kept"),
+        json!({"type": "system", "subtype": "compact_boundary", "uuid": "b", "parentUuid": null,
+            "timestamp": time(2), "compactMetadata":
+                {"preservedMessages": {"anchorUuid": "sum", "uuids": ["a1"]}}}),
+        user("sum", Some("b"), 3, "summary"),
+        user("u2", Some("sum"), 4, "next"),
+    ]);
+    assert_eq!(ids(&session), ["sum", "a1", "u2"]);
+}
+
+#[test]
+fn starts_over_where_agentpool_did() {
+    let session = read(&[
+        user("u1", None, 0, "old"),
+        json!({"type": "system", "subtype": "compact_boundary", "uuid": "b", "parentUuid": null,
+            "entrypoint": "agentpool", "timestamp": time(1)}),
+    ]);
+    assert!(session.messages.is_empty());
+}
+
+#[test]
+fn puts_parallel_calls_and_their_results_back() {
+    let call = |id: &str, parent: &str, second: u32| {
+        let block = json!([{"type": "tool_use", "id": format!("c-{id}"), "name": "Read",
+            "input": {"n": 1.0}}]);
+        let mut line = line("assistant", id, Some(parent), second, block);
+        line["message"]["id"] = json!("msg_same");
+        line
+    };
+    let result = |id: &str, call: &str, second: u32| {
+        let block = json!([{"type": "tool_result", "tool_use_id": format!("c-{call}"),
+            "content": [{"type": "text", "text": "ok"}], "is_error": call == "a2"}]);
+        line("user", id, Some(call), second, block)
+    };
+    let session = read(&[
+        user("u1", None, 0, "read both"),
+        call("a1", "u1", 1),
+        call("a2", "a1", 2),
+        result("r1", "a1", 3),
+        result("r2", "a2", 4),
+        answer("a3", Some("r2"), 5, "done"),
+    ]);
+    assert_eq!(ids(&session), ["u1", "a1", "a2", "r1", "r2", "a3"]);
+    // The usage of a response is repeated on each of its lines
+    assert_eq!(session.usage.output, 4);
+    let Part::ToolCall { args, .. } = &session.messages[1].parts[0] else {
+        panic!()
+    };
+    assert_eq!(args, r#"{"n":1.0}"#);
+    let Part::ToolResult { name, is_error, .. } = &session.messages[4].parts[0] else {
+        panic!()
+    };
+    assert_eq!((name.as_str(), *is_error), ("Read", true));
+}
+
+#[test]
+fn reads_files_and_odd_blocks() {
+    let session = read(&[line(
+        "user",
+        "u1",
+        None,
+        0,
+        json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}},
+            {"type": "image", "source": {"type": "url", "url": "https://x/y.png"}},
+            {"type": "document", "title": "Spec", "source": {"type": "file", "file_id": "f1"}},
+            {"type": "document", "source": {"type": "text", "data": "notes"}},
+            {"type": "hologram", "data": {"a": [1]}},
+            "no block",
+            {"type": "text", "text": 5},
+            {"type": "text", "text": "hi"},
+        ]),
+    )]);
+    let binary = Content::Binary {
+        media_type: "image/png".into(),
+        data: b"hi".to_vec(),
+    };
+    let expected = vec![
+        Part::Content(vec![binary]),
+        Part::Content(vec![Content::Url {
+            kind: UrlKind::Image,
+            url: "https://x/y.png".into(),
+        }]),
+        Part::Content(vec![Content::FileRef {
+            id: "f1".into(),
+            name: Some("Spec".into()),
+        }]),
+        Part::Content(vec![Content::Text("notes".into())]),
+        Part::Text("hi".into()),
+    ];
+    assert_eq!(session.messages[0].parts, expected);
+}
+
+#[test]
+fn broken_lines_dont_hide_others() {
+    let half_an_emoji = r#"{"type":"user","uuid":"u2","parentUuid":"u1","timestamp":"2026-12-01T10:00:01Z","message":{"role":"user","content":"cut \ud83d"}}"#;
+    let session = read(&[
+        user("u1", None, 0, "one"),
+        json!(half_an_emoji),
+        json!(r#"{"type":"assistant","uuid":"a1","message":{"content"#),
+        user("u3", Some("u2"), 3, "three"),
+    ]);
+    assert_eq!(ids(&session), ["u1", "u2", "u3"]);
+    assert_eq!(session.messages[1].text, "cut \u{fffd}");
+    assert_eq!(session.skipped, 1);
+}
+
+#[test]
+fn filters() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = [
+        write(
+            dir.path(),
+            "a",
+            &[
+                user("u1", None, 0, "An Error"),
+                answer("a1", Some("u1"), 9, "ok"),
+            ],
+        ),
+        write(dir.path(), "b", &[user("u2", None, 5, "fine")]),
+        dir.path().join("missing.jsonl"),
+    ];
+    let read = |filter: MessageFilter| {
+        let batch = claude::read_many(&paths, &filter);
+        assert_eq!(batch.errors.len(), 1);
+        batch
+            .sessions
+            .iter()
+            .flat_map(ids)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let none = MessageFilter::default;
+    assert_eq!(read(none()), ["u1", "a1", "u2"]);
+    assert_eq!(
+        read(MessageFilter {
+            mentions: Some("error".into()),
+            ..none()
+        }),
+        ["u1", "a1"]
+    );
+    assert_eq!(
+        read(MessageFilter {
+            contains: Some("Error".into()),
+            ..none()
+        }),
+        ["u1"]
+    );
+    assert_eq!(
+        read(MessageFilter {
+            contains: Some("error".into()),
+            ..none()
+        }),
+        [""; 0]
+    );
+    assert_eq!(
+        read(MessageFilter {
+            role: Some(Role::Assistant),
+            ..none()
+        }),
+        ["a1"]
+    );
+    let at = |second| Some(time(second).parse().unwrap());
+    assert_eq!(
+        read(MessageFilter {
+            since: at(5),
+            ..none()
+        }),
+        ["a1", "u2"]
+    );
+    assert_eq!(
+        read(MessageFilter {
+            until: at(5),
+            ..none()
+        }),
+        ["u1", "u2"]
+    );
+}
+
+#[test]
+fn lists_the_last_active_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut elsewhere = user("u3", None, 3, "elsewhere");
+    elsewhere["cwd"] = json!("/other");
+    // A last line longer than what is read at once, and one after it that is no message
+    let long = "x".repeat(200_000);
+    let paths = [
+        write(
+            dir.path(),
+            "old",
+            &[
+                user("u1", None, 0, "old"),
+                answer("a1", Some("u1"), 1, "ok"),
+            ],
+        ),
+        write(
+            dir.path(),
+            "new",
+            &[
+                json!({"type": "mode", "cwd": "/no", "timestamp": time(0)}),
+                user("u2", None, 2, "new"),
+                answer("a2", Some("u2"), 90, &long),
+                json!({"type": "last-prompt", "timestamp": time(99)}),
+            ],
+        ),
+        write(dir.path(), "other", &[elsewhere]),
+        write(dir.path(), "empty", &[json!({"type": "mode"})]),
+    ];
+    let list = |cwd, limit| {
+        let infos = claude::session_infos(&paths, cwd, limit).unwrap();
+        infos
+            .iter()
+            .map(|i| {
+                (
+                    i.path.file_stem().unwrap().to_string_lossy().into_owned(),
+                    i.message_count,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |name: &str, count| (name.to_owned(), count);
+    assert_eq!(
+        list(None, None),
+        [row("new", 2), row("other", 1), row("old", 2)]
+    );
+    assert_eq!(list(Some("/work"), Some(1)), [row("new", 2)]);
+    assert_eq!(list(Some("/none"), None), []);
+    let info = &claude::session_infos(&paths, None, Some(1)).unwrap()[0];
+    assert_eq!(info.updated_at, Some(time(90).parse().unwrap()));
+    assert_eq!(info.started_at, Some(time(2).parse().unwrap()));
+    let starts: Vec<_> = claude::by_start(&paths)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(
+        starts,
+        [paths[2].clone(), paths[1].clone(), paths[0].clone()]
+    );
+}
+
+#[test]
+fn finds_messages_across_transcripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = [
+        write(dir.path(), "fork", &[user("u2", Some("a1"), 5, "go on")]),
+        write(
+            dir.path(),
+            "source",
+            &[
+                user("u1", None, 0, "one"),
+                json!({"type": "attachment", "uuid": "x", "parentUuid": "u1"}),
+                answer("a1", Some("x"), 1, "first"),
+            ],
+        ),
+    ];
+    let (path, message) = claude::find_message(&paths, "a1").unwrap().unwrap();
+    assert_eq!((path, message.text.as_str()), (paths[1].clone(), "first"));
+    assert_eq!(claude::find_message(&paths, "x").unwrap(), None);
+    assert_eq!(claude::find_message(&paths, "nope").unwrap(), None);
+    for start in [None, Some(paths[0].as_path())] {
+        let chain = claude::ancestry(&paths, "u2", start).unwrap();
+        let ids: Vec<_> = chain.iter().map(|(_, m)| m.id.as_str()).collect();
+        assert_eq!(ids, ["u1", "a1", "u2"]);
+        assert_eq!(chain[0].0, paths[1]);
+    }
+}
+
+#[test]
+fn usage_counts_a_response_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = answer("a1", None, 0, "a");
+    first["message"]["id"] = json!("msg_same");
+    let mut last = answer("a2", Some("a1"), 1, "b");
+    last["message"]["id"] = json!("msg_same");
+    last["message"]["usage"]["output_tokens"] = json!(20);
+    let paths = [write(
+        dir.path(),
+        "s",
+        &[first, last, answer("a3", Some("a2"), 2, "c")],
+    )];
+    let rows = claude::usage(&paths, "2026-01-01T00:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].hour.as_str(), rows[0].responses),
+        ("2026-12-01T10", 2)
+    );
+    assert_eq!((rows[0].usage.output, rows[0].usage.cache_read), (22, 6));
+    assert_eq!(
+        claude::usage(&paths, "2027-01-01T00:00:00Z".parse().unwrap()).unwrap(),
+        []
+    );
+}

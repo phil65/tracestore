@@ -1,0 +1,52 @@
+name: Release crates.io package
+
+# Verifies packaging for `tracestore` and publishes it to crates.io on a GitHub release using
+# OIDC Trusted Publishing (`rust-lang/crates-io-auth-action`).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: Package & publish to crates.io
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # crates.io Trusted Publishing
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crates-publish
+
+      - name: Verify tracestore crate packages cleanly
+        run: cargo package --locked -p tracestore
+
+      - name: Authenticate with crates.io (OIDC)
+        if: github.event_name == 'release'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish to crates.io
+        if: github.event_name == 'release'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          VER=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="tracestore"))')
+
+          if curl -sf -H "User-Agent: tracestore-release" "https://crates.io/api/v1/crates/tracestore/${VER}" >/dev/null; then
+            echo "tracestore@${VER} already published on crates.io; skipping"
+          else
+            cargo publish --locked -p tracestore
+          fi
