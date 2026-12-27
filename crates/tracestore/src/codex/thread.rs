@@ -3,24 +3,21 @@
 //! The model's items (`response_item`) are the one kind of line that every version writes.
 //! Newer ones say where a turn starts; before that, it starts with each prompt.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use sonic_rs::LazyValue;
 
-use super::context::{is_context, without_labels};
+use super::context;
 use super::files::{self, Homes};
 use super::raw::{self, Block, Kind, Line, Output, Payload, RawUsage};
 use crate::text::{decode_base64, image_type, timestamp, title, url_content};
 use crate::{Content, Error, Message, Part, Role, Session, UrlKind, Usage};
 
-/// Copies of copies: far more than there are, but an end.
-const MAX_BASES: usize = 64;
-
 pub(super) fn read(path: &Path, homes: &Homes) -> Result<Session, Error> {
     let mut thread = Thread::default();
-    thread.replay(path, None, homes, 0)?;
+    thread.replay(path, None, homes, &mut Vec::new())?;
     let prompt = thread.title.take();
     let named = files::thread_id(path).and_then(|id| homes.of(path).name(id).and_then(title));
     Ok(Session {
@@ -72,13 +69,14 @@ impl Turn {
 }
 
 impl Thread {
-    /// Add the lines of a rollout up to an ordinal, after those it is based on.
+    /// Add the lines of a rollout up to an ordinal, after those it is based on. `later` are the
+    /// rollouts based on it.
     fn replay(
         &mut self,
         path: &Path,
         end: Option<u64>,
         homes: &Homes,
-        depth: usize,
+        later: &mut Vec<PathBuf>,
     ) -> Result<(), Error> {
         let data = files::read(path)?;
         let lines = crate::text::lines(&data);
@@ -96,21 +94,35 @@ impl Thread {
         {
             let id = base.thread_id.as_deref().unwrap_or_default();
             let home = homes.of(path);
+            later.push(path.to_owned());
             match home.rollout(id) {
-                Some(path) if depth < MAX_BASES => {
-                    self.replay(path, Some(base.end_ordinal_exclusive), homes, depth + 1)?;
+                Some(path) if !later.iter().any(|known| known == path) => {
+                    let base_end = base.end_ordinal_exclusive;
+                    let base_end = end.map_or(base_end, |end| end.min(base_end));
+                    self.replay(path, Some(base_end), homes, later)?;
                 }
                 _ => self.skipped += 1, // Its file is gone
             }
         }
-        let own = end.is_none();
+        // A thread that was taken back goes on in a new file, a fork is another thread
+        let thread = files::thread_id(path);
+        let own = later
+            .first()
+            .is_none_or(|last| thread.is_some() && files::thread_id(last) == thread);
         let mut tokens = Tokens::new(meta);
         for line in &lines {
-            let ordinal = line.ordinal;
-            if ordinal.is_some_and(|at| at < start || end.is_some_and(|end| at >= end)) {
+            let time = line.timestamp.as_deref().and_then(timestamp);
+            if line.ordinal.is_some_and(|at| at < start) {
+                tokens.usage(line, time); // Its parent's
                 continue;
             }
-            let time = line.timestamp.as_deref().and_then(timestamp);
+            if line.ordinal.zip(end).is_some_and(|(at, end)| at >= end) {
+                // Taken back, but used
+                if own && let Some(usage) = tokens.usage(line, time) {
+                    self.usage += usage;
+                }
+                continue;
+            }
             if own {
                 self.started_at = self.started_at.or(time);
                 self.updated_at = time.or(self.updated_at);
@@ -216,19 +228,16 @@ impl Thread {
         let Some(kind) = item.kind.as_deref() else {
             return;
         };
+        if let Some(blocks) = context::prompt(item) {
+            self.prompt(line.at, time, &blocks);
+            return;
+        }
         match kind {
-            "message" if item.role.as_deref() == Some("user") => {
-                if !is_context(&item.content) {
-                    self.prompt(line.at, time, without_labels(&item.content));
-                }
-            }
             "message" if item.role.as_deref() == Some("assistant") => {
                 for text in texts(&item.content) {
                     self.answer(line.at, time, Some(text), Part::Text(text.to_owned()));
                 }
             }
-            // From another agent
-            "agent_message" => self.prompt(line.at, time, item.content.iter()),
             "reasoning" => {
                 let shown = if item.summary.is_empty() {
                     &item.content
@@ -245,22 +254,6 @@ impl Thread {
                     self.answer(line.at, time, Some(&shown), part);
                 }
             }
-            "function_call_output" if item.call_id.is_none() => {
-                // Sent in place of a prompt: by another thread or a schedule
-                let text;
-                let blocks = match &item.output {
-                    Output::None => return,
-                    Output::Text(said) => {
-                        text = [Block {
-                            text: Some(said.as_ref().into()),
-                            ..Block::default()
-                        }];
-                        &text[..]
-                    }
-                    Output::Blocks(blocks) => blocks,
-                };
-                self.prompt(line.at, time, blocks.iter());
-            }
             _ => {
                 if let Some(call) = call(item) {
                     if let Part::ToolCall { id, name, .. } = &call {
@@ -275,15 +268,10 @@ impl Thread {
         }
     }
 
-    fn prompt<'b, 'a: 'b>(
-        &mut self,
-        at: usize,
-        time: Option<Timestamp>,
-        blocks: impl Iterator<Item = &'b Block<'a>>,
-    ) {
+    fn prompt(&mut self, at: usize, time: Option<Timestamp>, blocks: &[Block<'_>]) {
         let mut shown = Vec::new();
         let mut contents = Vec::new();
-        for content in blocks.filter_map(content) {
+        for content in blocks.iter().filter_map(content) {
             shown.push(match &content {
                 Content::Text(text) => text.clone(),
                 Content::Binary { media_type, .. } if media_type.starts_with("audio/") => {
@@ -516,7 +504,9 @@ pub(super) struct Tokens {
 impl Tokens {
     pub fn new(meta: Option<&Line<'_>>) -> Self {
         let payload = meta.map(|meta| &meta.payload);
-        let copied = payload.is_some_and(|p| p.forked_from_id.is_some());
+        // One that says what it is based on has no copies
+        let copied =
+            payload.is_some_and(|p| p.forked_from_id.is_some() && p.history_base.is_none());
         Self {
             // A total that goes on from the base's isn't one of a new response
             records: payload.is_some_and(|p| p.history_base.is_some()),

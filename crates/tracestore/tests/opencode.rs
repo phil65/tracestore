@@ -317,3 +317,15 @@ fn lists_finds_and_counts() {
         ("2026-12-01T10", 1)
     );
 }
+
+#[test]
+fn another_database_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("other.db");
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch("CREATE TABLE t (x)").unwrap();
+    for ids in [&["a"][..], &["a", "b"]] {
+        assert!(opencode::read_many(&path, ids, &MessageFilter::default()).is_err());
+    }
+    assert!(opencode::read(&path, "a").is_err());
+}

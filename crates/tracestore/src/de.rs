@@ -93,37 +93,37 @@ pub(crate) fn flag<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     d.deserialize_any(Flag)
 }
 
-pub(crate) fn count<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+/// Like [`count`], None if there is none.
+pub(crate) fn some_count<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     struct Count;
     impl<'de> Visitor<'de> for Count {
-        type Value = u64;
+        type Value = Option<u64>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("a count")
         }
-        fn visit_bool<E>(self, _: bool) -> Result<u64, E> {
-            Ok(0)
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
         }
-        fn visit_i64<E>(self, v: i64) -> Result<u64, E> {
-            Ok(u64::try_from(v).unwrap_or(0))
+        fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(u64::try_from(v).ok())
         }
-        fn visit_u64<E>(self, v: u64) -> Result<u64, E> {
-            Ok(v)
+        fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v))
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        fn visit_f64<E>(self, v: f64) -> Result<u64, E> {
-            Ok(v as u64) // saturates
+        fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+            Ok(Some(v as u64)) // saturates
         }
-        fn visit_unit<E>(self) -> Result<u64, E> {
-            Ok(0)
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
         }
-        skip!(0; string seq map);
+        skip!(None; string seq map);
     }
     d.deserialize_any(Count)
 }
 
-/// Like [`count`], None if the field is missing.
-pub(crate) fn some_count<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
-    count(d).map(Some)
+pub(crate) fn count<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    some_count(d).map(Option::unwrap_or_default)
 }
 
 struct Object<T>(PhantomData<T>);

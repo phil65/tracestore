@@ -433,3 +433,100 @@ fn a_broken_line_hides_no_other() {
     assert_eq!((found, message.text.as_str()), (path.clone(), "One"));
     assert_eq!(codex::find_message(&[path], "x"), None);
 }
+
+#[test]
+fn a_thread_taken_back_goes_on_in_a_new_file() {
+    let used = |input: u64| {
+        let usage = json!({"input_tokens": input, "output_tokens": 0});
+        ("token_usage_record", json!({"usage": usage}))
+    };
+    let home = tempfile::tempdir().unwrap();
+    let turn = |id: &'static str, input| [started(id), user(id), assistant("ok"), used(input)];
+    let first = [
+        vec![meta(THREAD)],
+        turn("a", 10).into(),
+        turn("b", 5).into(),
+    ]
+    .concat();
+    let first = write(home.path(), THREAD, &first, Some(0));
+    let mut head = meta(THREAD);
+    head.1["history_base"] = json!({"thread_id": THREAD, "end_ordinal_exclusive": 5});
+    let next = [vec![head], turn("c", 1).into()].concat();
+    let next = write(home.path(), &format!("{THREAD}_{FORK}"), &next, Some(5));
+
+    let session = codex::read(&next).unwrap();
+    let ids: Vec<&str> = session.messages.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["a-user", "a-assistant", "c-user", "c-assistant"]);
+    assert_eq!(session.usage.input, 16);
+    let since = "2026-12-01T00:00:00Z".parse().unwrap();
+    for paths in [vec![next.clone()], vec![next, first]] {
+        let rows = codex::usage(&paths, since).unwrap();
+        assert_eq!((rows[0].responses, rows[0].usage.input), (3, 16));
+    }
+}
+
+#[test]
+fn a_rollout_based_on_itself_is_read_once() {
+    let home = tempfile::tempdir().unwrap();
+    let mut head = meta(THREAD);
+    head.1["history_base"] = json!({"thread_id": THREAD, "end_ordinal_exclusive": 9});
+    let path = write(home.path(), THREAD, &[head, user("Hi")], Some(0));
+    let session = codex::read(&path).unwrap();
+    assert_eq!((session.messages.len(), session.skipped), (1, 1));
+}
+
+#[test]
+fn a_subagent_doesnt_have_its_parents_lines() {
+    let home = tempfile::tempdir().unwrap();
+    let mut head = meta(THREAD);
+    head.1["subagent_history_start_ordinal"] = json!(3);
+    let used = |input: u64| {
+        (
+            "token_usage_record",
+            json!({"usage": {"input_tokens": input}}),
+        )
+    };
+    let lines = [
+        head,
+        user("The parent's"),
+        used(7),
+        (
+            "response_item",
+            json!({"type": "agent_message", "content": [{"text": "Its own"}]}),
+        ),
+        used(2),
+    ];
+    let path = write(home.path(), THREAD, &lines, Some(0));
+    let session = codex::read(&path).unwrap();
+    assert_eq!(session.title.as_deref(), Some("Its own"));
+    assert_eq!((session.messages.len(), session.usage.input), (1, 2));
+    let paths = [path];
+    let infos = codex::thread_infos(&paths, None, None);
+    assert_eq!(infos[0].title.as_deref(), Some("Its own"));
+    let rows = codex::usage(&paths, "2026-12-01T00:00:00Z".parse().unwrap()).unwrap();
+    assert_eq!(rows[0].usage.input, 2);
+}
+
+#[test]
+fn outputs_without_a_call_are_prompts_or_notices() {
+    let said = |namespace: &str, text: &str| {
+        let output = json!({"type": "function_call_output", "namespace": namespace,
+            "name": "x", "output": text});
+        ("response_item", output)
+    };
+    let lines = [
+        meta(THREAD),
+        started("a"),
+        said("agent", "Agent name: /root"),
+        said("codex_app", "From another thread"),
+    ];
+    assert_eq!(shown(&read(&lines)), [("a-user", "From another thread")]);
+    let home = tempfile::tempdir().unwrap();
+    let path = write(home.path(), THREAD, &lines, None);
+    // Packed after it was listed
+    let packed = zstd::encode_all(&*std::fs::read(&path).unwrap(), 3).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(path.with_extension("jsonl.zst"), packed).unwrap();
+    let infos = codex::thread_infos(&[path], None, None);
+    assert_eq!(infos[0].title.as_deref(), Some("From another thread"));
+}

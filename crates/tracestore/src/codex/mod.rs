@@ -110,15 +110,16 @@ fn info(path: &Path, cwd: Option<&str>, homes: &Homes) -> Result<Option<ThreadIn
         path: path.to_owned(),
         source,
     };
-    if files::is_packed(path) {
-        let data = files::read(path)?;
-        let size = data.len() as u64;
-        info_of(path, cwd, homes, std::io::Cursor::new(data), size).map_err(failed)
-    } else {
-        let file = std::fs::File::open(path).map_err(failed)?;
+    if !files::is_packed(path)
+        && let Ok(file) = std::fs::File::open(path)
+    {
         let size = file.metadata().map_err(failed)?.len();
-        info_of(path, cwd, homes, file, size).map_err(failed)
+        return info_of(path, cwd, homes, file, size).map_err(failed);
     }
+    // Packed, maybe since it was listed
+    let data = files::read(path)?;
+    let size = data.len() as u64;
+    info_of(path, cwd, homes, std::io::Cursor::new(data), size).map_err(failed)
 }
 
 fn info_of(
@@ -130,6 +131,7 @@ fn info_of(
 ) -> std::io::Result<Option<ThreadInfo>> {
     let mut info: Option<ThreadInfo> = None;
     let mut based = false;
+    let mut start = 0;
     let mut prompt = None;
     let mut reader = BufReader::with_capacity(1 << 16, &mut file);
     let mut buffer = Vec::new();
@@ -150,6 +152,7 @@ fn info_of(
                 }
                 // A fork can go on without a prompt of its own
                 based = payload.history_base.is_some();
+                start = payload.subagent_history_start_ordinal.unwrap_or(0);
                 let started = payload.timestamp.as_ref().or(line.timestamp.as_ref());
                 info = Some(ThreadInfo {
                     id: files::thread_id(path)
@@ -165,15 +168,15 @@ fn info_of(
                     forked_from: owned(&payload.forked_from_id),
                 });
             }
-            Kind::Item
-                if payload.is("message")
-                    && payload.role.as_deref() == Some("user")
-                    && !context::is_context(&payload.content) =>
-            {
-                let texts: Vec<&str> = context::without_labels(&payload.content)
-                    .map(|block| block.text.as_deref().unwrap_or("[image]"))
-                    .collect();
-                prompt = title(&texts.join("\n"));
+            // A subagent's thread can start with its parent's lines
+            Kind::Item if line.ordinal.is_none_or(|at| at >= start) => {
+                if let Some(blocks) = context::prompt(payload) {
+                    let texts: Vec<&str> = blocks
+                        .iter()
+                        .map(|block| block.text.as_deref().unwrap_or("[image]"))
+                        .collect();
+                    prompt = title(&texts.join("\n"));
+                }
             }
             _ => {}
         }
@@ -211,7 +214,7 @@ fn last_time(file: &mut (impl Read + Seek), size: u64) -> std::io::Result<Option
 }
 
 /// The tokens used since a time, by hour and model. What a fork has from its source counts
-/// only there.
+/// only there; what was taken back was used, too.
 ///
 /// # Errors
 /// If a file can't be read.
@@ -236,7 +239,12 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         });
         let mut repaired = Vec::new();
         let (lines, _) = raw::parse(&lines, &mut repaired);
-        let mut tokens = thread::Tokens::new(lines.first().filter(|l| l.kind == Kind::Meta));
+        let meta = lines.first().filter(|line| line.kind == Kind::Meta);
+        // A subagent's thread can start with its parent's lines
+        let start = meta
+            .and_then(|meta| meta.payload.subagent_history_start_ordinal)
+            .unwrap_or(0);
+        let mut tokens = thread::Tokens::new(meta);
         let mut model: Option<String> = None;
         let mut used = Vec::new();
         for line in &lines {
@@ -247,6 +255,7 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
             }
             let time = line.timestamp.as_deref().and_then(timestamp);
             if let Some(usage) = tokens.usage(line, time)
+                && line.ordinal.is_none_or(|at| at >= start)
                 && let Some(time) = time.filter(|time| *time >= since)
             {
                 used.push((time, named.or_else(|| model.clone()), usage));
@@ -254,6 +263,13 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         }
         Ok(used)
     };
+    let homes = Homes::default();
+    let mut paths: Vec<PathBuf> = paths
+        .iter()
+        .flat_map(|path| homes.of(path).of_thread(path))
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
     let read: Vec<_> = paths.par_iter().with_max_len(1).map(read).collect();
     let mut hours = Hours::default();
     for used in read {

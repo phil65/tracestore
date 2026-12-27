@@ -187,7 +187,7 @@ impl From<RawUsage> for Usage {
 }
 
 /// A piece of a message or of a tool's output.
-#[derive(Default, Deserialize)]
+#[derive(Default, Clone, Deserialize)]
 #[serde(default)]
 pub(super) struct Block<'a> {
     #[serde(borrow, deserialize_with = "text")]

@@ -167,6 +167,22 @@ impl Home {
         index.get(id).map(PathBuf::as_path)
     }
 
+    /// All rollouts of a thread: that one, and those it had before it was taken back.
+    pub fn of_thread(&self, rollout: &Path) -> Vec<PathBuf> {
+        let mut all = vec![rollout.to_owned()];
+        // The first has the thread's ID
+        if let Some(this) = name(rollout).filter(|name| name.thread != name.rollout) {
+            self.rollout(this.thread); // Fills the index
+            let index = self.rollouts.get().into_iter().flat_map(HashMap::values);
+            all.extend(
+                index
+                    .filter(|path| thread_id(path) == Some(this.thread))
+                    .cloned(),
+            );
+        }
+        all
+    }
+
     pub fn name(&self, thread: &str) -> Option<&str> {
         #[derive(Deserialize)]
         struct Named {

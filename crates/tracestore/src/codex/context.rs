@@ -1,7 +1,7 @@
 //! What Codex tells the model in the user's name: instructions, the environment, notices.
 //! As Codex itself recognizes it (`core/src/context/contextual_user_message.rs`).
 
-use super::raw::Block;
+use super::raw::{Block, Output, Payload};
 
 /// The start and end of such texts.
 const MARKED: [(&str, &str); 12] = [
@@ -28,8 +28,35 @@ const WARNINGS: [&str; 3] = [
     "Warning: Your account was flagged for potentially high-risk cyber activity",
 ];
 
+/// What an item asks the agent. None if it isn't a prompt.
+pub(super) fn prompt<'a>(item: &Payload<'a>) -> Option<Vec<Block<'a>>> {
+    match item.kind.as_deref()? {
+        "message" if item.role.as_deref() == Some("user") && !is_context(&item.content) => {
+            Some(without_labels(&item.content).cloned().collect())
+        }
+        // From another agent
+        "agent_message" => Some(item.content.clone()),
+        // Sent in place of a prompt: by another thread or a schedule. Codex' own notices are
+        // the same kind of item.
+        "function_call_output"
+            if item.call_id.is_none()
+                && !matches!(item.namespace.as_deref(), Some("agent" | "guardian")) =>
+        {
+            match &item.output {
+                Output::None => None,
+                Output::Text(said) => Some(vec![Block {
+                    text: Some(said.clone()),
+                    ..Block::default()
+                }]),
+                Output::Blocks(blocks) => Some(blocks.clone()),
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Whether a message with the role "user" isn't the user's.
-pub(super) fn is_context(content: &[Block<'_>]) -> bool {
+fn is_context(content: &[Block<'_>]) -> bool {
     content
         .iter()
         .filter_map(|block| block.text.as_deref())
@@ -57,9 +84,7 @@ fn is_context_text(text: &str) -> bool {
 }
 
 /// The pieces of a prompt without the labels around its images and audio.
-pub(super) fn without_labels<'b, 'a>(
-    content: &'b [Block<'a>],
-) -> impl Iterator<Item = &'b Block<'a>> {
+fn without_labels<'b, 'a>(content: &'b [Block<'a>]) -> impl Iterator<Item = &'b Block<'a>> {
     let is_media = |block: &Block<'_>| {
         block.text.is_none()
             && (block.image_url.is_some() || block.audio_url.is_some() || block.file_id.is_some())

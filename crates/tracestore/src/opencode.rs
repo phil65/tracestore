@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use rayon::prelude::*;
+use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Deserialize;
 use sonic_rs::LazyValue;
@@ -320,7 +321,7 @@ pub fn sessions(
                     cache_read: tokens(12)?,
                     cache_write: tokens(13)?,
                 },
-                cost: row.get_ref(14)?.as_f64().unwrap_or(0.0),
+                cost: number(row, 14)?,
             })
         })?;
         rows.collect()
@@ -331,6 +332,16 @@ pub fn sessions(
 /// A column's number, None if it holds something else.
 fn integer(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<i64>> {
     Ok(row.get_ref(index)?.as_i64().ok())
+}
+
+/// A column's number, 0 if it holds something else.
+fn number(row: &Row<'_>, index: usize) -> rusqlite::Result<f64> {
+    Ok(match row.get_ref(index)? {
+        ValueRef::Real(number) => number,
+        #[allow(clippy::cast_precision_loss)]
+        ValueRef::Integer(number) => number as f64,
+        _ => 0.0,
+    })
 }
 
 /// A column's time, in milliseconds.
@@ -350,8 +361,15 @@ fn failed(db: &Path, source: rusqlite::Error) -> Error {
 /// # Errors
 /// If the database can't be read. Broken messages are counted in [`Session::skipped`].
 pub fn read(db: &Path, id: &str) -> Result<Option<Session>, Error> {
-    let batch = read_many(db, &[id], &MessageFilter::default())?;
-    Ok(batch.sessions.into_iter().next())
+    let mut batch = read_many(db, &[id], &MessageFilter::default())?;
+    if let Some(error) = batch.errors.pop() {
+        let source = std::io::Error::new(std::io::ErrorKind::InvalidData, error.message);
+        return Err(Error::Io {
+            path: db.to_owned(),
+            source,
+        });
+    }
+    Ok(batch.sessions.pop())
 }
 
 /// Bounds how many sessions are in memory at once before they are converted.
@@ -371,6 +389,10 @@ pub fn read_many<S: AsRef<str> + Sync>(
     let Some(mut connection) = open(db)? else {
         return Ok(batch);
     };
+    // A database that isn't OpenCode's is one error, not one for each session
+    connection
+        .prepare("SELECT 1 FROM session_v2")
+        .map_err(|source| failed(db, source))?;
     let unfiltered = filter.is_empty();
     let matcher = filter.matcher();
     for ids in ids.chunks(SESSIONS_AT_ONCE) {
@@ -379,7 +401,6 @@ pub fn read_many<S: AsRef<str> + Sync>(
             // One session that can't be read doesn't hide the others
             match load(&mut connection, id.as_ref()) {
                 Ok(stored) => loaded.extend(stored),
-                Err(source) if ids.len() == 1 => return Err(failed(db, source)),
                 Err(source) => batch.errors.push(ReadError {
                     session: id.as_ref().to_owned(),
                     message: source.to_string(),
