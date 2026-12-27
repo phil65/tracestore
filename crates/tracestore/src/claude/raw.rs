@@ -246,19 +246,6 @@ impl<'a> Entry<'a> {
     }
 }
 
-/// The lines of a file, blank ones left out.
-pub(super) fn lines(data: &[u8]) -> Vec<&[u8]> {
-    let mut start = 0;
-    memchr::memchr_iter(b'\n', data)
-        .chain((!data.ends_with(b"\n")).then_some(data.len()))
-        .filter_map(|end| {
-            let line = data[start..end].trim_ascii();
-            start = end + 1;
-            (!line.is_empty()).then_some(line)
-        })
-        .collect()
-}
-
 /// Which lines may be of some types: they contain the name of one.
 pub(super) struct Prefilter(Vec<Finder<'static>>);
 

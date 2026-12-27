@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import tracestore
-from tracestore import claude, zed
+from tracestore import claude, codex, opencode, zed
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -157,6 +157,77 @@ def test_threads(database: Path) -> None:
     found = zed.find_message(database, "u")
     assert found is not None
     assert found[0] == "a"
+
+
+def test_codex_threads(tmp_path: Path) -> None:
+    folder = tmp_path / "sessions/2026/12/01"
+    folder.mkdir(parents=True)
+    thread = "01a00000-0000-7000-8000-000000000001"
+    path = folder / f"rollout-2026-12-01T10-00-00-{thread}.jsonl"
+    text = [{"type": "input_text", "text": "Look"}]
+    lines: list[tuple[str, dict[str, Any]]] = [
+        ("session_meta", {"id": thread, "cwd": "/work", "timestamp": "2026-12-01T10:00:00Z"}),
+        ("event_msg", {"type": "task_started", "turn_id": "t"}),
+        ("turn_context", {"model": "gpt"}),
+        ("response_item", {"type": "message", "role": "user", "content": text}),
+        ("response_item", {"type": "function_call", "name": "f", "arguments": "[1]"}),
+        ("token_usage_record", {"usage": {"input_tokens": 3, "output_tokens": 1}}),
+    ]
+    time = "2026-12-01T10:00:00.250Z"
+    dumped = [json.dumps({"timestamp": time, "type": t, "payload": p}) for t, p in lines]
+    path.write_text("\n".join(dumped), encoding="utf-8")
+
+    assert codex.rollouts(tmp_path) == [path]
+    assert codex.rollouts(tmp_path / "none", archived=False) == []
+    [info] = codex.thread_infos([path], cwd="/work", limit=1)
+    assert (info.id, info.path, info.title, info.parent_id) == (thread, path, "Look", None)
+    assert repr(info).startswith("CodexThread(")
+    session = codex.read(path)
+    assert [m.id for m in session.messages] == ["t-user", "t-assistant"]
+    [call] = session.messages[1].parts
+    assert isinstance(call, tracestore.ToolCall)
+    assert call.args == {"arguments": "[1]"}
+    assert codex.read_many([path], mentions="look").sessions[0].key == str(path)
+    found = codex.find_message([path], "t-user")
+    assert found is not None
+    assert (found[0], found[1].text) == (path, "Look")
+    [row] = codex.usage([path], datetime(2026, 1, 1, tzinfo=UTC))
+    assert (row.model, row.responses, row.usage.input) == ("gpt", 1, 3)
+
+
+def test_opencode_sessions(tmp_path: Path) -> None:
+    path = tmp_path / "opencode.db"
+    assert opencode.sessions(path) == []
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            "CREATE TABLE session_v2 (id, title, directory, parent_id, fork_session_id, model,"
+            " revert, time_created, time_updated, time_archived, cost, tokens_input,"
+            " tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write)"
+        )
+        db.execute(
+            "INSERT INTO session_v2 (id, title, time_created, time_updated, cost)"
+            " VALUES ('s', 'T', 1796119200000, 1796119200000, 0.5)"
+        )
+        db.execute("CREATE TABLE session_message (id, session_id, type, seq, time_created, data)")
+        answer = {"content": [{"type": "text", "text": "Hi"}], "tokens": {"input": 3}}
+        db.execute(
+            "INSERT INTO session_message VALUES ('m', 's', 'assistant', 0, 1796119200000, ?)",
+            [json.dumps(answer)],
+        )
+        db.commit()
+    [info] = opencode.sessions(path, limit=1)
+    assert (info.id, info.title, info.cost, info.usage.input) == ("s", "T", 0.5, 0)
+    assert info.created_at == datetime(2026, 12, 1, 10, tzinfo=UTC)
+    assert opencode.read(path, "none") is None
+    session = opencode.read(path, "s")
+    assert session is not None
+    assert session.messages[0].text == "Hi"
+    assert len(opencode.read_many(path, ["s"], contains="Hi").sessions) == 1
+    found = opencode.find_message(path, "m")
+    assert found is not None
+    assert found[0] == "s"
+    [row] = opencode.usage(path, datetime(2026, 1, 1, tzinfo=UTC))
+    assert (row.hour, row.usage.input) == ("2026-12-01T10", 3)
 
 
 def test_errors(tmp_path: Path, database: Path) -> None:

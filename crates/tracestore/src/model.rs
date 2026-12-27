@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use crate::ReadError;
@@ -144,6 +145,14 @@ pub(crate) struct Matcher<'f> {
 }
 
 impl MessageFilter {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.mentions.is_none()
+            && self.contains.is_none()
+            && self.role.is_none()
+            && self.since.is_none()
+            && self.until.is_none()
+    }
+
     pub(crate) fn matcher(&self) -> Matcher<'_> {
         Matcher {
             filter: self,
@@ -183,5 +192,40 @@ impl Matcher<'_> {
             .messages
             .retain(|m| self.message(m.role, m.timestamp, &m.text));
         (!session.messages.is_empty()).then_some(session)
+    }
+}
+
+/// Responses of one model in one hour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageRow {
+    /// `2026-12-24T08`, in UTC.
+    pub hour: String,
+    pub model: Option<String>,
+    pub responses: u64,
+    pub usage: Usage,
+}
+
+/// Usage put together by hour and model.
+#[derive(Default)]
+pub(crate) struct Hours(IndexMap<(String, Option<String>), (u64, Usage)>);
+
+impl Hours {
+    pub(crate) fn add(&mut self, time: Timestamp, model: Option<String>, usage: Usage) {
+        let hour = time.strftime("%Y-%m-%dT%H").to_string();
+        let row = self.0.entry((hour, model)).or_default();
+        row.0 += 1;
+        row.1 += usage;
+    }
+
+    pub(crate) fn rows(self) -> Vec<UsageRow> {
+        self.0
+            .into_iter()
+            .map(|((hour, model), (responses, usage))| UsageRow {
+                hour,
+                model,
+                responses,
+                usage,
+            })
+            .collect()
     }
 }

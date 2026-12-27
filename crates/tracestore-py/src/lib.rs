@@ -13,7 +13,10 @@ use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use tracestore::{Error, MessageFilter, Role};
 
-use types::{Batch, Message, Session, SessionInfo, ThreadInfo, ThreadUsage, UsageRow};
+use types::{
+    Batch, CodexThread, Message, OpenCodeSession, Session, SessionInfo, ThreadInfo, ThreadUsage,
+    UsageRow,
+};
 
 fn raise(error: Error) -> PyErr {
     match &error {
@@ -54,9 +57,14 @@ mod _tracestore {
     #[pymodule_export]
     use super::claude;
     #[pymodule_export]
+    use super::codex;
+    #[pymodule_export]
+    use super::opencode;
+    #[pymodule_export]
     use super::types::{
-        Batch, Binary, Content, FileRef, Message, Session, SessionInfo, Text, Thinking, ThreadInfo,
-        ThreadUsage, ToolCall, ToolResult, Url, Usage, UsageRow,
+        Batch, Binary, CodexThread, Content, FileRef, Message, OpenCodeSession, Session,
+        SessionInfo, Text, Thinking, ThreadInfo, ThreadUsage, ToolCall, ToolResult, Url, Usage,
+        UsageRow,
     };
     #[pymodule_export]
     use super::zed;
@@ -148,6 +156,128 @@ mod claude {
     #[pyfunction]
     fn usage(py: Python<'_>, paths: Vec<PathBuf>, since: Timestamp) -> PyResult<Vec<UsageRow>> {
         let rows = py.detach(|| core::usage(&paths, since)).map_err(raise)?;
+        Ok(rows.into_iter().map(UsageRow::from).collect())
+    }
+}
+
+#[pymodule(submodule)]
+mod codex {
+    use super::*;
+    use tracestore::codex as core;
+
+    #[pyfunction]
+    #[pyo3(signature = (home, *, archived=true))]
+    fn rollouts(py: Python<'_>, home: PathBuf, archived: bool) -> PyResult<Vec<PathBuf>> {
+        py.detach(|| core::rollouts(&home, archived)).map_err(raise)
+    }
+
+    #[pyfunction]
+    #[pyo3(signature = (paths, *, cwd=None, limit=None))]
+    fn thread_infos(
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        cwd: Option<String>,
+        limit: Option<usize>,
+    ) -> Vec<CodexThread> {
+        py.detach(|| core::thread_infos(&paths, cwd.as_deref(), limit))
+            .into_iter()
+            .map(CodexThread::from)
+            .collect()
+    }
+
+    #[pyfunction]
+    fn read(py: Python<'_>, path: PathBuf) -> PyResult<Session> {
+        let session = py.detach(|| core::read(&path)).map_err(raise)?;
+        Session::new(py, session)
+    }
+
+    #[pyfunction]
+    #[pyo3(signature = (paths, *, mentions=None, contains=None, role=None, since=None, until=None))]
+    fn read_many(
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        mentions: Option<String>,
+        contains: Option<String>,
+        role: Option<&str>,
+        since: Option<Timestamp>,
+        until: Option<Timestamp>,
+    ) -> PyResult<Batch> {
+        let filter = filter(mentions, contains, role, since, until)?;
+        Batch::new(py, py.detach(|| core::read_many(&paths, &filter)))
+    }
+
+    #[pyfunction]
+    fn find_message(
+        py: Python<'_>,
+        paths: Vec<PathBuf>,
+        id: &str,
+    ) -> PyResult<Option<(PathBuf, Message)>> {
+        py.detach(|| core::find_message(&paths, id))
+            .map(|(path, message)| Ok((path, Message::new(py, message)?)))
+            .transpose()
+    }
+
+    #[pyfunction]
+    fn usage(py: Python<'_>, paths: Vec<PathBuf>, since: Timestamp) -> PyResult<Vec<UsageRow>> {
+        let rows = py.detach(|| core::usage(&paths, since)).map_err(raise)?;
+        Ok(rows.into_iter().map(UsageRow::from).collect())
+    }
+}
+
+#[pymodule(submodule)]
+mod opencode {
+    use super::*;
+    use tracestore::opencode as core;
+
+    #[pyfunction]
+    #[pyo3(signature = (db, *, since=None, limit=None))]
+    fn sessions(
+        py: Python<'_>,
+        db: PathBuf,
+        since: Option<Timestamp>,
+        limit: Option<usize>,
+    ) -> PyResult<Vec<OpenCodeSession>> {
+        let infos = py
+            .detach(|| core::sessions(&db, since, limit))
+            .map_err(raise)?;
+        Ok(infos.into_iter().map(OpenCodeSession::from).collect())
+    }
+
+    #[pyfunction]
+    fn read(py: Python<'_>, db: PathBuf, id: &str) -> PyResult<Option<Session>> {
+        let session = py.detach(|| core::read(&db, id)).map_err(raise)?;
+        session.map(|session| Session::new(py, session)).transpose()
+    }
+
+    #[pyfunction]
+    #[pyo3(signature = (db, ids, *, mentions=None, contains=None, role=None, since=None, until=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn read_many(
+        py: Python<'_>,
+        db: PathBuf,
+        ids: Vec<String>,
+        mentions: Option<String>,
+        contains: Option<String>,
+        role: Option<&str>,
+        since: Option<Timestamp>,
+        until: Option<Timestamp>,
+    ) -> PyResult<Batch> {
+        let filter = filter(mentions, contains, role, since, until)?;
+        let batch = py.detach(|| core::read_many(&db, &ids, &filter));
+        Batch::new(py, batch.map_err(raise)?)
+    }
+
+    #[pyfunction]
+    fn find_message(py: Python<'_>, db: PathBuf, id: &str) -> PyResult<Option<(String, Message)>> {
+        let found = py.detach(|| core::find_message(&db, id)).map_err(raise)?;
+        found
+            .map(|(session, message)| Ok((session, Message::new(py, message)?)))
+            .transpose()
+    }
+
+    #[pyfunction]
+    fn usage(py: Python<'_>, db: PathBuf, since: Timestamp) -> PyResult<Vec<UsageRow>> {
+        let rows = py.detach(|| core::usage(&db, since)).map_err(raise)?;
         Ok(rows.into_iter().map(UsageRow::from).collect())
     }
 }

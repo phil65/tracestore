@@ -4,12 +4,12 @@ build-backend = "maturin"
 
 [project]
 name = "tracestore"
-description = "Fast readers (Rust) for the conversations coding agents keep on disk: Claude Code, Zed"
+description = "Fast readers (Rust) for the conversations coding agents keep on disk: Claude Code, Codex, OpenCode, Zed"
 readme = "../../README.md"
 license = "MIT"
 requires-python = ">=3.14"
 dynamic = ["version"]
-keywords = ["agents", "transcripts", "claude", "zed", "rust"]
+keywords = ["agents", "transcripts", "claude", "codex", "opencode", "zed", "rust"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -25,6 +25,8 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/phil65/tracestore"
 Repository = "https://github.com/phil65/tracestore"
+"Spec: Codex rollouts" = "https://github.com/openai/codex/tree/main/codex-rs/rollout"
+"Spec: OpenCode sessions" = "https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/session-message.ts"
 "Spec: Zed threads" = "https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs"
 
 [dependency-groups]

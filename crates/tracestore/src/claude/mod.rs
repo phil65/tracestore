@@ -21,10 +21,10 @@ use rayon::prelude::*;
 
 pub use info::{SessionInfo, by_start, session_infos};
 
-use crate::model::Matcher;
-use crate::text::timestamp;
-use crate::{Batch, Error, Message, MessageFilter, ReadError, Session, Usage};
-use raw::{Entry, lines, parse};
+use crate::model::{Hours, Matcher};
+use crate::text::{lines, modified, timestamp};
+use crate::{Batch, Error, Message, MessageFilter, ReadError, Session, Usage, UsageRow};
+use raw::{Entry, parse};
 
 /// What tells a conversation: system lines mark compactions and withdrawn messages.
 const CONVERSATION: [&str; 3] = ["user", "assistant", "system"];
@@ -122,7 +122,7 @@ pub fn read_many(paths: &[PathBuf], filter: &MessageFilter) -> Batch {
         .map(|path| match (filter.since, modified(path)) {
             // Nothing was written since
             (Some(since), Some(modified)) if modified < since => Ok(None),
-            _ => read_matching(path, &matcher, false).map_err(|error| read_error(path, &error)),
+            _ => read_matching(path, &matcher, false).map_err(|error| ReadError::of(path, &error)),
         })
         .collect();
     let mut batch = Batch::default();
@@ -133,17 +133,6 @@ pub fn read_many(paths: &[PathBuf], filter: &MessageFilter) -> Batch {
         }
     }
     batch
-}
-
-fn modified(path: &Path) -> Option<Timestamp> {
-    Timestamp::try_from(path.metadata().ok()?.modified().ok()?).ok()
-}
-
-fn read_error(path: &Path, error: &Error) -> ReadError {
-    ReadError {
-        session: path.to_string_lossy().into_owned(),
-        message: error.to_string(),
-    }
 }
 
 /// A message by its ID, with the transcript it is in.
@@ -312,16 +301,6 @@ impl ChainFile {
     }
 }
 
-/// Responses of one model in one hour.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UsageRow {
-    /// `2026-12-24T08`, in UTC.
-    pub hour: String,
-    pub model: Option<String>,
-    pub responses: u64,
-    pub usage: Usage,
-}
-
 /// The tokens used since a time, by hour and model. A response counts once, with the usage
 /// and in the hour of its last block.
 ///
@@ -360,7 +339,7 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         .map(|(name, expr)| (name.to_owned(), expr))
         .collect(),
     };
-    let mut rows: IndexMap<(String, Option<String>), (u64, Usage)> = IndexMap::new();
+    let mut hours = Hours::default();
     let mut add = |[_, _, model, time, input, output, read, write]: [Value; 8]| {
         let Some(time) = string(time)
             .and_then(|time| timestamp(&time))
@@ -368,15 +347,13 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         else {
             return;
         };
-        let hour = time.strftime("%Y-%m-%dT%H").to_string();
-        let row = rows.entry((hour, string(model))).or_default();
-        row.0 += 1;
-        row.1 += Usage {
+        let usage = Usage {
             input: number(&input),
             output: number(&output),
             cache_read: number(&read),
             cache_write: number(&write),
         };
+        hours.add(time, string(model), usage);
     };
     // Bounds what is in memory; files are independent, so the result is the same
     for paths in paths.chunks(64) {
@@ -395,15 +372,7 @@ pub fn usage(paths: &[PathBuf], since: Timestamp) -> Result<Vec<UsageRow>, Error
         }
         responses.into_values().for_each(&mut add);
     }
-    Ok(rows
-        .into_iter()
-        .map(|((hour, model), (responses, usage))| UsageRow {
-            hour,
-            model,
-            responses,
-            usage,
-        })
-        .collect())
+    Ok(hours.rows())
 }
 
 fn string(value: Value) -> Option<String> {

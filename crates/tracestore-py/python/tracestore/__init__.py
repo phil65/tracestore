@@ -1,17 +1,20 @@
 """Fast readers (Rust) for the conversations coding agents keep on disk.
 
-Each agent has a module, :mod:`tracestore.claude` and :mod:`tracestore.zed`, whose functions
-return the same classes. Nothing is stored or cached, and the agents' files are only read.
-Every function blocks, with the interpreter released: call it in a thread from async code.
+Each agent has a module (:mod:`~tracestore.claude`, :mod:`~tracestore.codex`,
+:mod:`~tracestore.opencode`, :mod:`~tracestore.zed`) whose functions return the same classes.
+Nothing is stored or cached, and the agents' files are only read. Every function blocks, with
+the interpreter released: call it in a thread from async code.
 """
 
-from tracestore import claude, zed
+from tracestore import claude, codex, opencode, zed
 from tracestore._tracestore import (
     Batch,
     Binary,
+    CodexThread,
     Content,
     FileRef,
     Message,
+    OpenCodeSession,
     Session,
     SessionInfo,
     Text,
@@ -34,10 +37,12 @@ type ContentItem = str | Binary | Url | FileRef
 __all__ = [
     "Batch",
     "Binary",
+    "CodexThread",
     "Content",
     "ContentItem",
     "FileRef",
     "Message",
+    "OpenCodeSession",
     "Part",
     "Session",
     "SessionInfo",
@@ -51,5 +56,7 @@ __all__ = [
     "Usage",
     "UsageRow",
     "claude",
+    "codex",
+    "opencode",
     "zed",
 ]

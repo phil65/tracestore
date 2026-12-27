@@ -1,9 +1,13 @@
+use std::path::Path;
+
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+
+use crate::{Content, UrlKind};
 
 /// Case-insensitive search as Python's `a.casefold() in b.casefold()`.
 pub(crate) struct Mentions {
@@ -34,6 +38,19 @@ pub(crate) fn timestamp(text: &str) -> Option<Timestamp> {
         let local: DateTime = text.parse().ok()?;
         Some(local.to_zoned(TimeZone::UTC).ok()?.timestamp())
     })
+}
+
+/// The lines of a file, blank ones left out.
+pub(crate) fn lines(data: &[u8]) -> Vec<&[u8]> {
+    let mut start = 0;
+    memchr::memchr_iter(b'\n', data)
+        .chain((!data.ends_with(b"\n")).then_some(data.len()))
+        .filter_map(|end| {
+            let line = data[start..end].trim_ascii();
+            start = end + 1;
+            (!line.is_empty()).then_some(line)
+        })
+        .collect()
 }
 
 const FORGIVING: GeneralPurpose = GeneralPurpose::new(
@@ -73,6 +90,46 @@ pub(crate) fn image_type(data: &[u8]) -> &'static str {
         ] => "image/webp",
         _ => "image/png",
     }
+}
+
+/// The bytes of a `data:` URL, the URL itself if it is another one.
+pub(crate) fn url_content(url: &str, kind: UrlKind) -> Option<Content> {
+    let Some(rest) = url.strip_prefix("data:") else {
+        return (!url.is_empty()).then(|| Content::Url {
+            kind,
+            url: url.to_owned(),
+        });
+    };
+    let (head, data) = rest.split_once(',')?;
+    let head = head.strip_suffix(";base64")?;
+    let media_type = head.split(';').next().unwrap_or_default();
+    Some(Content::Binary {
+        media_type: media_type.to_owned(),
+        data: decode_base64(data)?,
+    })
+}
+
+const TITLE_CHARS: usize = 60;
+
+/// A prompt as a title: one line, shortened for display. None if there is nothing in it.
+pub(crate) fn title(prompt: &str) -> Option<String> {
+    let mut title = String::new();
+    for word in prompt.split_whitespace() {
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+        if let Some((end, _)) = title.char_indices().nth(TITLE_CHARS) {
+            title.truncate(end);
+            title.push_str("...");
+            break;
+        }
+    }
+    (!title.is_empty()).then_some(title)
+}
+
+pub(crate) fn modified(path: &Path) -> Option<Timestamp> {
+    Timestamp::try_from(path.metadata().ok()?.modified().ok()?).ok()
 }
 
 /// `line` with half surrogate pairs (`\ud83d` alone) replaced, which JSON parsers refuse.
@@ -134,6 +191,25 @@ mod tests {
         assert!(Mentions::new("STRASSE").in_text("die Straße"));
         assert!(Mentions::new("error").in_text("An ERROR"));
         assert!(!Mentions::new("error").in_text("fine"));
+    }
+
+    #[test]
+    fn urls() {
+        let kind = UrlKind::Image;
+        let content = url_content("data:image/png;base64,aGk=", kind).unwrap();
+        let data = b"hi".to_vec();
+        let media_type = "image/png".to_owned();
+        assert_eq!(content, Content::Binary { media_type, data });
+        let url = "https://example.org/a.png".to_owned();
+        assert_eq!(url_content(&url, kind), Some(Content::Url { kind, url }));
+        assert_eq!(url_content("data:broken", kind), None);
+    }
+
+    #[test]
+    fn titles() {
+        assert_eq!(title(" a\n  b "), Some("a b".to_owned()));
+        assert_eq!(title("\n"), None);
+        assert_eq!(title(&"ä".repeat(70)).unwrap(), "ä".repeat(60) + "...");
     }
 
     #[test]

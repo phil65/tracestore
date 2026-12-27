@@ -10,13 +10,13 @@ use std::path::Path;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use rayon::prelude::*;
-use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use sonic_rs::LazyValue;
 
 use crate::de::{Maybe, count, flag, object, objects, skip, text};
+use crate::sqlite::{bytes, lossy, open};
 use crate::text::{decode_base64, image_type, repair_json, timestamp};
 use crate::{Batch, Content, Error, Message, MessageFilter, Part, ReadError, Role, Session, Usage};
 
@@ -536,11 +536,7 @@ pub fn read_many<S: AsRef<str> + Sync>(
     ids: &[S],
     filter: &MessageFilter,
 ) -> Result<Batch, Error> {
-    let unfiltered = filter.mentions.is_none()
-        && filter.contains.is_none()
-        && filter.role.is_none()
-        && filter.since.is_none()
-        && filter.until.is_none();
+    let unfiltered = filter.is_empty();
     let matcher = filter.matcher();
     let mut batch = Batch::default();
     each_document(
@@ -654,27 +650,6 @@ pub fn find_message(
     Ok(None)
 }
 
-fn open(db: &Path) -> Result<Option<Connection>, Error> {
-    // An error if it can't be told, in a directory without access, say
-    let exists = db.try_exists().map_err(|source| Error::Io {
-        path: db.to_owned(),
-        source,
-    })?;
-    if !exists {
-        return Ok(None);
-    }
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let connect = || {
-        let connection = Connection::open_with_flags(db, flags)?;
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(connection)
-    };
-    connect().map(Some).map_err(|source| Error::Sqlite {
-        path: db.to_owned(),
-        source,
-    })
-}
-
 /// Bounds how many documents are in memory at once.
 const DOCUMENTS_AT_ONCE: usize = 64;
 
@@ -726,19 +701,6 @@ fn each_document<S: AsRef<str> + Sync, T: Send>(
         }
     }
     Ok(())
-}
-
-/// A column's text or blob: SQLite doesn't hold a column to its type, and one odd row must
-/// not hide the others.
-fn bytes(value: ValueRef<'_>) -> Option<&[u8]> {
-    match value {
-        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => Some(bytes),
-        _ => None,
-    }
-}
-
-fn lossy(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn broken() -> String {

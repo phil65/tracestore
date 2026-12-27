@@ -19,9 +19,11 @@ belongs in the consumer: pydantic-ai types, model name normalisation, which file
   - `de`: deserializers that take a field of another type as missing.
   - `claude/`: `raw` (the lines' shapes), `thread` (which lines are the conversation), `convert`
     (lines to messages), `title`, `info` (lists from the ends of files), `mod` (public functions).
-  - `zed`: everything of Zed.
+  - `codex/`: `files` (names, folders, packed files, thread names), `raw` (the lines' shapes),
+    `context` (user messages that aren't the user's), `thread` (lines to turns, tokens), `mod`.
+  - `opencode`, `zed`: everything of the two; `sqlite` is what they share.
   - `tests/`: end to end, on transcripts and databases they write.
-- `crates/tracestore-py/`: PyO3 bindings, PyPI `tracestore`. `python/tracestore/{claude,zed}.py`
+- `crates/tracestore-py/`: PyO3 bindings, PyPI `tracestore`. `python/tracestore/<agent>.py`
   hold signatures and docstrings, `_tracestore.pyi` the classes; keep the stubs in step with
   `src/types.rs`. abi3 wheels for CPython >= 3.14 plus free-threaded ones.
 
@@ -46,17 +48,24 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
   hides nothing else. Only a file or database that can't be read is an error.
 - **Lists and counts don't parse whole files** where the ends or a jsonlscan query are enough.
   A filter that can rule out a file or message applies before the conversion.
-- **Nothing is written**, and a database is opened read-only as the live one it is (Zed may
+- **Nothing is written**, and a database is opened read-only as the live one it is (the agent may
   be writing, so no `immutable`).
 - The interpreter is released while reading (`py.detach`).
 - **A prefilter on raw JSON only uses what a match implies**: escapes can hide a text. IDs are
   searched raw only if no writer escapes them (`with_id`); `containing` is the raw search itself.
+
+- **OpenCode's database has secrets** (`credential`, `account`, `env_secret`, ...): only
+  `session_v2`, `session_message`, `session_part` and `blob` are read, columns by name.
+- **Codex' items are the truth, its events are not**: every version writes `response_item`, which
+  events exist changes. Turn IDs, rollbacks and token counts are only in events and records.
 
 ## Specs
 
 | Spec | URL | Targets | Code | Update check |
 | --- | --- | --- | --- | --- |
 | Claude Code transcripts | none published | Claude Code of December 2026 | `claude/` | compare with new transcripts; `clawd-code-sdk` models |
+| Codex rollouts | <https://github.com/openai/codex> (`codex-rs/history`, `codex-rs/rollout`, `core/src/session/rollout_reconstruction.rs`, `core/src/context/contextual_user_message.rs`) | 0.180, reads 0.42 and later | `codex/` | `RolloutItem`, `ResponseItem`, `RolloutFileName`, `CONTEXTUAL_USER_FRAGMENT_MATCHERS` |
+| OpenCode sessions | <https://github.com/anomalyco/opencode> (`packages/core/src/session/{sql,history,blob}.ts`, `packages/schema/src/session-message.ts`) | 2.6.7 | `opencode.rs` | the tables and `SessionMessage.Info` |
 | Zed threads | <https://github.com/zed-industries/zed> (`crates/agent/src/db.rs`, `thread.rs`) | 0.3.0, reads 0.1.0 and 0.2.0 | `zed.rs` | `DbThread::VERSION` |
 
 ## Releasing

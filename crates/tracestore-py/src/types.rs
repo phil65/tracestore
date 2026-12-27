@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString};
-use tracestore::{UrlKind, claude, zed};
+use tracestore::{UrlKind, claude, codex, opencode, zed};
 
 use crate::json;
 
@@ -146,6 +146,33 @@ pub struct UsageRow {
 }
 
 #[pyclass(frozen, get_all, module = "tracestore")]
+pub struct CodexThread {
+    id: String,
+    path: PathBuf,
+    title: Option<String>,
+    cwd: Option<String>,
+    started_at: Option<Timestamp>,
+    updated_at: Option<Timestamp>,
+    parent_id: Option<String>,
+    forked_from: Option<String>,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct OpenCodeSession {
+    id: String,
+    title: Option<String>,
+    cwd: Option<String>,
+    created_at: Option<Timestamp>,
+    updated_at: Option<Timestamp>,
+    archived_at: Option<Timestamp>,
+    parent_id: Option<String>,
+    forked_from: Option<String>,
+    model: Option<String>,
+    usage: Usage,
+    cost: f64,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
 pub struct ThreadUsage {
     id: String,
     updated_at: Option<Timestamp>,
@@ -168,6 +195,8 @@ described! {
     Session(key, title, started_at, updated_at, messages, usage, skipped);
     Batch(sessions, errors);
     SessionInfo(path, title, cwd, started_at, updated_at, message_count);
+    CodexThread(id, path, title, cwd, started_at, updated_at, parent_id, forked_from);
+    OpenCodeSession(id, title, cwd, created_at, updated_at, archived_at, parent_id, forked_from, model, usage, cost);
     ThreadInfo(id, title, created_at, updated_at, parent_id);
     UsageRow(hour, model, responses, usage);
     ThreadUsage(id, updated_at, model, message_count, usage);
@@ -331,8 +360,8 @@ impl From<claude::SessionInfo> for SessionInfo {
     }
 }
 
-impl From<claude::UsageRow> for UsageRow {
-    fn from(row: claude::UsageRow) -> Self {
+impl From<tracestore::UsageRow> for UsageRow {
+    fn from(row: tracestore::UsageRow) -> Self {
         Self {
             hour: row.hour,
             model: row.model,
@@ -362,6 +391,39 @@ impl From<zed::ThreadUsage> for ThreadUsage {
             model: row.model,
             message_count: row.message_count,
             usage: row.usage.into(),
+        }
+    }
+}
+
+impl From<codex::ThreadInfo> for CodexThread {
+    fn from(info: codex::ThreadInfo) -> Self {
+        Self {
+            id: info.id,
+            path: info.path,
+            title: info.title,
+            cwd: info.cwd,
+            started_at: info.started_at,
+            updated_at: info.updated_at,
+            parent_id: info.parent_id,
+            forked_from: info.forked_from,
+        }
+    }
+}
+
+impl From<opencode::SessionInfo> for OpenCodeSession {
+    fn from(info: opencode::SessionInfo) -> Self {
+        Self {
+            id: info.id,
+            title: info.title,
+            cwd: info.cwd,
+            created_at: info.created_at,
+            updated_at: info.updated_at,
+            archived_at: info.archived_at,
+            parent_id: info.parent_id,
+            forked_from: info.forked_from,
+            model: info.model,
+            usage: info.usage.into(),
+            cost: info.cost,
         }
     }
 }
