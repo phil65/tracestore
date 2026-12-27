@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "tracestore"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "caseless",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "tracestore-py"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff",
  "pyo3",
