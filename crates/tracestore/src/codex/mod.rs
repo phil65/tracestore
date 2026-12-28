@@ -18,11 +18,11 @@ use jiff::Timestamp;
 use rayon::prelude::*;
 
 pub use files::rollouts;
+pub(crate) use files::{Homes, can_have, thread_id};
 
 use crate::model::{Hours, Matcher};
 use crate::text::{modified, timestamp, title};
 use crate::{Batch, Error, Message, MessageFilter, ReadError, Session, UsageRow};
-use files::Homes;
 use raw::Kind;
 
 /// What a thread is about, without its messages.
@@ -49,7 +49,12 @@ pub struct ThreadInfo {
 /// # Errors
 /// If the file can't be read. Broken lines are counted in [`Session::skipped`].
 pub fn read(path: &Path) -> Result<Session, Error> {
-    thread::read(path, &Homes::default())
+    read_with(path, &Homes::default())
+}
+
+/// Read a thread; what is looked up for it stays in `homes`.
+pub(crate) fn read_with(path: &Path, homes: &Homes) -> Result<Session, Error> {
+    thread::read(path, homes)
 }
 
 /// Read several threads in parallel, those without a (matching) message left out.
@@ -105,7 +110,12 @@ pub fn thread_infos(paths: &[PathBuf], cwd: Option<&str>, limit: Option<usize>) 
     infos
 }
 
-fn info(path: &Path, cwd: Option<&str>, homes: &Homes) -> Result<Option<ThreadInfo>, Error> {
+/// The info of a thread, None if it has no prompt or was started elsewhere than in `cwd`.
+pub(crate) fn info(
+    path: &Path,
+    cwd: Option<&str>,
+    homes: &Homes,
+) -> Result<Option<ThreadInfo>, Error> {
     let failed = |source| Error::Io {
         path: path.to_owned(),
         source,

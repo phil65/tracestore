@@ -1,8 +1,10 @@
+use std::io::Read;
 use std::path::Path;
 
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use caseless::Caseless as _;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -29,6 +31,76 @@ impl Mentions {
             return memchr::memmem::find(lower.as_bytes(), self.folded.as_bytes()).is_some();
         }
         caseless::default_case_fold_str(text).contains(&self.folded)
+    }
+
+    /// What is around the first place in `text`, on one line. None if it isn't in there.
+    pub(crate) fn excerpt(&self, text: &str) -> Option<String> {
+        const BEFORE: usize = 80;
+        const AFTER: usize = 240;
+        if !self.in_text(text) {
+            return None;
+        }
+        // Folding changes how long a text is: where each character went
+        let mut folded = String::with_capacity(text.len());
+        let mut places = Vec::new();
+        for (at, char) in text.char_indices() {
+            places.push((folded.len(), at));
+            folded.extend(std::iter::once(char).default_case_fold());
+        }
+        let found = folded.find(&self.folded)?;
+        let place = places.partition_point(|(start, _)| *start <= found);
+        let found = places.get(place.checked_sub(1)?)?.1;
+        let start = text.floor_char_boundary(found.saturating_sub(BEFORE));
+        let end = text.ceil_char_boundary((found + AFTER).min(text.len()));
+        let words: Vec<&str> = text[start..end].split_whitespace().collect();
+        let dots = |cut| if cut { "..." } else { "" };
+        Some(format!(
+            "{}{}{}",
+            dots(start > 0),
+            words.join(" "),
+            dots(end < text.len())
+        ))
+    }
+}
+
+/// Tells which files can't have a text in one of their messages, without parsing them: looks
+/// for the longest piece of it that every writer of JSON stores as it is, in any case.
+///
+/// What only Unicode calls the same letters (`ß` and `ss`, a ligature) isn't seen as such.
+pub(crate) struct RawText(memchr::memmem::Finder<'static>);
+
+impl RawText {
+    /// None if there is no such piece that says enough.
+    pub(crate) fn new(text: &str) -> Option<Self> {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b" -_.:".contains(&byte);
+        let pieces = text.as_bytes().split(|byte| !plain(*byte));
+        let piece = pieces.max_by_key(|piece| piece.len())?.to_ascii_lowercase();
+        (piece.len() >= 3).then(|| Self(memchr::memmem::Finder::new(&piece).into_owned()))
+    }
+
+    /// Whether it is in there, or `also` is, all in lower case.
+    pub(crate) fn is_in(&self, mut file: impl Read, also: Option<&str>) -> std::io::Result<bool> {
+        const STEP: usize = 1 << 18;
+        let also = also.map(memchr::memmem::Finder::new);
+        let needles = || std::iter::once(&self.0).chain(&also);
+        let overlap = needles().map(|it| it.needle().len()).max().unwrap_or(1) - 1;
+        let mut buffer = vec![0; STEP + overlap];
+        let mut kept = 0;
+        loop {
+            let read = match file.read(&mut buffer[kept..]) {
+                Ok(0) => return Ok(false),
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            let end = kept + read;
+            buffer[kept..end].make_ascii_lowercase();
+            if needles().any(|needle| needle.find(&buffer[..end]).is_some()) {
+                return Ok(true);
+            }
+            kept = overlap.min(end);
+            buffer.copy_within(end - kept..end, 0);
+        }
     }
 }
 
@@ -192,6 +264,36 @@ mod tests {
         assert!(Mentions::new("STRASSE").in_text("die Straße"));
         assert!(Mentions::new("error").in_text("An ERROR"));
         assert!(!Mentions::new("error").in_text("fine"));
+    }
+
+    #[test]
+    fn excerpts() {
+        let mentions = Mentions::new("strasse 5");
+        let text = format!("{}\nin der STRAẞE 5\n{}", "ä".repeat(99), "x".repeat(999));
+        let excerpt = mentions.excerpt(&text).unwrap();
+        assert!(excerpt.starts_with("...ä") && excerpt.ends_with("x..."));
+        assert!(excerpt.contains("ä in der STRAẞE 5 x"));
+        assert_eq!(mentions.excerpt("Straße 5").unwrap(), "Straße 5");
+        assert_eq!(mentions.excerpt("Weg 5"), None);
+    }
+
+    #[test]
+    fn raw_text() {
+        /// Gives a few bytes at a time.
+        struct Slow<'a>(&'a [u8]);
+        impl Read for Slow<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                let size = buffer.len().min(3);
+                self.0.read(&mut buffer[..size])
+            }
+        }
+        let raw = RawText::new("say \"Hello there\"!").unwrap();
+        let is_in = |text: &str, also| raw.is_in(Slow(text.as_bytes()), also).unwrap();
+        assert!(is_in(r#"{"text":"SAY \"hello THERE\"!"}"#, None));
+        assert!(!is_in("hello  there", None));
+        assert!(is_in("hello  there", Some("lo  t")));
+        assert!(RawText::new("größe").is_none());
+        assert!(RawText::new("").is_none());
     }
 
     #[test]

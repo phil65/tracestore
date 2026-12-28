@@ -10,6 +10,7 @@
 mod index;
 mod transcript;
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -44,6 +45,14 @@ pub fn conversation(roots: &[PathBuf], id: &str) -> Option<ConversationInfo> {
 /// If the file can't be read. Broken lines are counted in [`Session::skipped`].
 pub fn read(path: &Path) -> Result<Session, Error> {
     transcript::read(path)
+}
+
+/// The time of the first step.
+pub(crate) fn started_at(path: &Path) -> Option<Timestamp> {
+    let mut line = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+    transcript::time_of(&line)
 }
 
 /// Read several transcripts in parallel; with a filter, only those with a matching message.

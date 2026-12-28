@@ -19,6 +19,7 @@ use jiff::Timestamp;
 use jsonlscan::{Expr, Options, SelectQuery, Value};
 use rayon::prelude::*;
 
+pub(crate) use info::info;
 pub use info::{SessionInfo, by_start, session_infos};
 
 use crate::model::{Hours, Matcher};
@@ -48,8 +49,17 @@ pub fn read(path: &Path) -> Result<Session, Error> {
     read_matching(path, &everything.matcher(), true).map(Option::unwrap_or_default)
 }
 
+/// How many messages [`read`] gives, without converting them.
+pub(crate) fn count(path: &Path) -> Result<u64, Error> {
+    let data = raw::read(path)?;
+    let lines = lines(&data);
+    let mut repaired = Vec::new();
+    let (entries, _) = parse(&lines, &CONVERSATION, &mut repaired);
+    Ok(thread::conversation(&entries, &lines).len() as u64)
+}
+
 /// Read a session with its matching messages. None if there are none, unless `empty`.
-fn read_matching(
+pub(crate) fn read_matching(
     path: &Path,
     matcher: &Matcher<'_>,
     empty: bool,

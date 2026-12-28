@@ -12,8 +12,9 @@ bindings. So far:
 | Zed | `~/.local/share/zed/threads/threads.db` | `zed` |
 
 All read into the same classes: a `Session` with `Message`s, whose `parts` are text, thinking,
-tool calls, tool results and files. There is no index, cache or database of its own, and the
-agents' files are only read.
+tool calls, tool results and files. The module `sessions` has the sessions of all agents at once:
+it finds, searches, reads and counts them in one form. There is no index, cache or database of
+its own, and the agents' files are only read.
 
 ## Install
 
@@ -22,7 +23,58 @@ uv add tracestore      # or: pip install tracestore
 cargo add tracestore
 ```
 
-## Python
+## All agents at once
+
+```python
+from datetime import UTC, datetime, timedelta
+
+from tracestore import sessions
+
+found = sessions.find(text="race condition", folder="/home/me/work", limit=10, timeout=30)
+for session in found.results:  # The last active first
+    print(session.updated_at, session.agent, session.id, session.title)
+    for match in session.matches:
+        print("  ", match.role, match.excerpt)
+for agent, place, message in found.errors:
+    print("Can't read", agent, place, message)
+
+messages = sessions.read(found.results[0]).messages
+week = datetime.now(UTC) - timedelta(days=7)
+tokens = sessions.usage(week).results  # By hour, agent and model
+```
+
+The same in Rust:
+
+```rust
+use tracestore::sessions::{self, Filter};
+
+let filter = Filter { text: Some("race condition".into()), limit: Some(10), ..Filter::default() };
+let found = sessions::find(&tracestore::stores(), &filter);
+let session = sessions::read(&found.results[0])?;
+```
+
+- **Filters**: IDs, folder (with those in it), time, text, role, with or without subagents; `offset`
+  and `limit`. The text is looked for in what was said and thought and in the title, with `tools`
+  also in the names, arguments and results of tools. `ß` and `ss`, or a ligature and its letters,
+  aren't seen as the same here.
+- **`stopped`** says why there can be more: `limit`, `timeout`. The results are all there are up to
+  there.
+- **An agent that isn't there is absent**, a store or session that can't be read is in `errors`.
+- **`message_count` reads the sessions** that are returned: with a `limit` that is quick, for a
+  list of everything take `count=False`.
+
+`sessions.stores()` has the places, in which each agent itself looks. Other ones (a backup, the
+folder of another user) can be given instead: `find(stores=[Store("claude", "backup/.claude")])`.
+
+| Agent | Place | Moved by | Resume with the session's `id` |
+| --- | --- | --- | --- |
+| Antigravity | `~/.gemini/antigravity`, `-cli`, `-ide` | | `agy --conversation <id>` |
+| Claude Code | `~/.claude` | `CLAUDE_CONFIG_DIR` | `claude --resume <id>`, in the session's folder; not subagents |
+| Codex | `~/.codex` | `CODEX_HOME` | `codex resume <id>`; archived ones after `codex unarchive <id>` |
+| OpenCode | `~/.local/share/opencode/opencode.db`, on all systems | `XDG_DATA_HOME`, `OPENCODE_DB` | `opencode --session <id>` |
+| Zed | `threads/threads.db` in `~/.local/share/zed`, `~/Library/Application Support/Zed`, `%LOCALAPPDATA%\Zed` | `XDG_DATA_HOME` (Linux) | only in Zed itself |
+
+## One agent
 
 ```python
 from pathlib import Path
@@ -67,6 +119,16 @@ Every function blocks, with the interpreter released: call it in a thread from a
 | A message and those before it | `ancestry` | | | | |
 | Transcripts with a text anywhere | `containing` | | | | |
 
+In Rust:
+
+```rust
+use tracestore::{MessageFilter, claude};
+
+let session = claude::read("session.jsonl".as_ref())?;
+let filter = MessageFilter { contains: Some("TODO".into()), ..Default::default() };
+let batch = claude::read_many(&paths, &filter);
+```
+
 ## What you get
 
 - **The conversation as it is now.** A Claude Code transcript is a tree in a log: rewound
@@ -82,13 +144,3 @@ Every function blocks, with the interpreter released: call it in a thread from a
   cache. A response counts once, although it can be on several lines, and in the session it was
   made in, not in forks of it.
 - **Tool arguments as stored**, integers and floats apart.
-
-## Rust
-
-```rust
-use tracestore::{MessageFilter, claude};
-
-let session = claude::read("session.jsonl".as_ref())?;
-let filter = MessageFilter { contains: Some("TODO".into()), ..Default::default() };
-let batch = claude::read_many(&paths, &filter);
-```

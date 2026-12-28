@@ -98,6 +98,13 @@ pub fn by_start(paths: &[PathBuf]) -> Vec<(PathBuf, Option<Timestamp>)> {
 }
 
 /// The info of a transcript without the count, None if it has no message.
+pub(crate) fn info(path: &Path) -> Result<Option<SessionInfo>, Error> {
+    ends(path).map_err(|source| Error::Io {
+        path: path.to_owned(),
+        source,
+    })
+}
+
 fn ends(path: &Path) -> std::io::Result<Option<SessionInfo>> {
     let mut file = File::open(path)?;
     let mut head = Vec::new();

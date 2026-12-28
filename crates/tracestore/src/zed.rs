@@ -32,6 +32,8 @@ pub struct ThreadInfo {
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
     pub parent_id: Option<String>,
+    /// The folders of its project, in Zed's order.
+    pub folders: Vec<String>,
 }
 
 /// What a thread used.
@@ -482,9 +484,11 @@ pub fn threads(
             }
         };
         let mut statement = connection.prepare(&format!(
-            "SELECT id, summary, updated_at, {}, {} FROM threads ORDER BY updated_at DESC",
+            "SELECT id, summary, updated_at, {}, {}, {}, {} FROM threads ORDER BY updated_at DESC",
             column("created_at"),
             column("parent_id"),
+            column("folder_paths"),
+            column("folder_paths_order"),
         ))?;
         let rows = statement.query_map([], |row| {
             let text = |index| row.get_ref(index).map(|value| bytes(value).map(lossy));
@@ -495,6 +499,7 @@ pub fn threads(
                 updated_at: time(2)?,
                 created_at: time(3)?,
                 parent_id: text(4)?,
+                folders: folders(&text(5)?.unwrap_or_default(), &text(6)?.unwrap_or_default()),
             })
         })?;
         rows.filter(|row| match (row, since) {
@@ -508,6 +513,19 @@ pub fn threads(
         path: db.to_owned(),
         source,
     })
+}
+
+/// The paths, one a line and sorted, in the order they were given: the place of each.
+fn folders(paths: &str, order: &str) -> Vec<String> {
+    let paths = paths.split('\n').filter(|path| !path.is_empty());
+    let mut places = order.split(',').map(|place| place.parse::<usize>().ok());
+    let mut folders: Vec<(Option<usize>, &str)> =
+        paths.map(|path| (places.next().flatten(), path)).collect();
+    folders.sort_by_key(|(place, _)| place.unwrap_or(usize::MAX));
+    folders
+        .into_iter()
+        .map(|(_, path)| path.to_owned())
+        .collect()
 }
 
 /// Read a thread. None if there is none with this ID.

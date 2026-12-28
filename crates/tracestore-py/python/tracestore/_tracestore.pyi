@@ -1,11 +1,15 @@
 from datetime import datetime
+from os import PathLike
 from pathlib import Path
 from typing import Any, Literal, final
+
+type Agent = Literal["antigravity", "claude", "codex", "opencode", "zed"]
 
 antigravity: Any
 claude: Any
 codex: Any
 opencode: Any
+sessions: Any
 zed: Any
 
 @final
@@ -321,3 +325,109 @@ class TranscriptScan:
     def started_at(self) -> datetime | None: ...
     @property
     def updated_at(self) -> datetime | None: ...
+
+@final
+class Store:
+    """A place with sessions of an agent.
+
+    ``path`` is the agent's folder (``~/.claude``, ``~/.codex``, ``~/.gemini/antigravity``), or
+    the database of OpenCode and Zed.
+    """
+
+    __match_args__ = ("agent", "path")
+    def __new__(cls, agent: Agent, path: str | PathLike[str]) -> Store: ...
+    @property
+    def agent(self) -> Agent: ...
+    @property
+    def path(self) -> Path: ...
+
+@final
+class AgentSession:
+    """A session of any agent, without its messages.
+
+    ``id`` is what the agent takes to resume it. ``path`` is the transcript or the database,
+    None if the agent left nothing that can be read. ``message_count`` is None if they weren't
+    counted, ``matches`` has the first messages with the text looked for.
+    """
+
+    __match_args__ = (
+        "agent",
+        "id",
+        "path",
+        "title",
+        "cwd",
+        "started_at",
+        "updated_at",
+        "parent_id",
+        "is_subagent",
+        "message_count",
+        "matches",
+    )
+    @property
+    def agent(self) -> Agent: ...
+    @property
+    def id(self) -> str: ...
+    @property
+    def path(self) -> Path | None: ...
+    @property
+    def title(self) -> str | None: ...
+    @property
+    def cwd(self) -> str | None: ...
+    @property
+    def started_at(self) -> datetime | None: ...
+    @property
+    def updated_at(self) -> datetime | None: ...
+    @property
+    def parent_id(self) -> str | None: ...
+    @property
+    def is_subagent(self) -> bool: ...
+    @property
+    def message_count(self) -> int | None: ...
+    @property
+    def matches(self) -> list[Match]: ...
+
+@final
+class Match:
+    """A message with the text looked for, and what is around it, on one line."""
+
+    __match_args__ = ("message_id", "role", "timestamp", "excerpt")
+    @property
+    def message_id(self) -> str: ...
+    @property
+    def role(self) -> Literal["user", "assistant"]: ...
+    @property
+    def timestamp(self) -> datetime | None: ...
+    @property
+    def excerpt(self) -> str: ...
+
+@final
+class Found[T]:
+    """What was found, and ``(agent, place, message)`` for what couldn't be read.
+
+    ``stopped`` tells why there can be more, None if everything was looked at. The results are
+    all there are up to there.
+    """
+
+    __match_args__ = ("results", "errors", "stopped")
+    @property
+    def results(self) -> list[T]: ...
+    @property
+    def errors(self) -> list[tuple[Agent, str, str]]: ...
+    @property
+    def stopped(self) -> Literal["limit", "size", "timeout", "cancelled"] | None: ...
+
+@final
+class AgentUsage:
+    """What the responses of a model used in one hour (``2026-12-24T08``, UTC)."""
+
+    __match_args__ = ("agent", "hour", "model", "responses", "usage")
+    @property
+    def agent(self) -> Agent: ...
+    @property
+    def hour(self) -> str: ...
+    @property
+    def model(self) -> str | None: ...
+    @property
+    def responses(self) -> int: ...
+    @property
+    def usage(self) -> Usage: ...

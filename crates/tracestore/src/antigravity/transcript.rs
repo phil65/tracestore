@@ -135,6 +135,13 @@ fn steps<'l>(
     skipped
 }
 
+/// The time of a line's step.
+pub(super) fn time_of(line: &[u8]) -> Option<Timestamp> {
+    let mut time = None;
+    steps(std::iter::once(line), |_, step| time = step.time());
+    time
+}
+
 /// The user's text, without what is around it.
 fn request(content: &str) -> &str {
     const END: &str = "\n</USER_REQUEST>";

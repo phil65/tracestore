@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::Deserialize;
 
 use crate::Error;
+use crate::text::RawText;
 
 const FOLDERS: [&str; 2] = ["sessions", "archived_sessions"];
 const PACKED: &str = "zst";
@@ -39,7 +40,7 @@ fn name(path: &Path) -> Option<Name<'_>> {
 }
 
 /// The thread's ID in a rollout's name.
-pub(super) fn thread_id(path: &Path) -> Option<&str> {
+pub(crate) fn thread_id(path: &Path) -> Option<&str> {
     Some(name(path)?.thread)
 }
 
@@ -106,9 +107,9 @@ pub fn rollouts(home: &Path, archived: bool) -> Result<Vec<PathBuf>, Error> {
 
 /// What is looked up in the folder of the rollouts read, once.
 #[derive(Default)]
-pub(super) struct Homes(Mutex<HashMap<PathBuf, Arc<Home>>>);
+pub(crate) struct Homes(Mutex<HashMap<PathBuf, Arc<Home>>>);
 
-pub(super) struct Home {
+pub(crate) struct Home {
     path: PathBuf,
     /// Rollout ID -> path
     rollouts: OnceLock<HashMap<String, PathBuf>>,
@@ -223,6 +224,17 @@ pub(super) fn read(path: &Path) -> Result<Vec<u8>, Error> {
             read_one(&other).map_err(|_| failed(error))
         }
         result => result.map_err(failed),
+    }
+}
+
+/// Whether a message can have a text, or the thread goes on from another, which can have it.
+pub(crate) fn can_have(path: &Path, text: &RawText) -> std::io::Result<bool> {
+    let based = Some("\"history_base\":{");
+    let file = std::fs::File::open(path)?;
+    if is_packed(path) {
+        text.is_in(zstd::stream::read::Decoder::new(file)?, based)
+    } else {
+        text.is_in(file, based)
     }
 }
 

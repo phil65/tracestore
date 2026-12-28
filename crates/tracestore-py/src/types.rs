@@ -3,19 +3,24 @@
 use std::path::PathBuf;
 
 use jiff::Timestamp;
+use pyo3::PyClass;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::pyclass_init::PyClassInitializer;
 use pyo3::types::{PyBytes, PyList, PyString};
-use tracestore::{UrlKind, antigravity, claude, codex, opencode, zed};
+use tracestore::{UrlKind, antigravity, claude, codex, opencode, sessions, zed};
 
 use crate::json;
 
-/// `__match_args__` and `__repr__` from the fields.
+/// `__match_args__` and `__repr__` from the fields, next to other methods of a class.
 macro_rules! described {
-    ($($class:ident($($field:ident),+);)*) => { $(
+    ($($class:ident($($field:ident),+) $({ $($method:tt)+ })?;)*) => { $(
         #[pymethods]
         impl $class {
             #[classattr]
             fn __match_args__() -> ($(described!(@ $field),)+) { ($(stringify!($field),)+) }
+
+            $($($method)+)?
 
             fn __repr__(slf: &Bound<'_, Self>) -> PyResult<String> {
                 let fields = [$(stringify!($field)),+];
@@ -204,7 +209,65 @@ pub struct ThreadUsage {
     usage: Usage,
 }
 
+/// A place with sessions of an agent.
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct Store {
+    agent: &'static str,
+    path: PathBuf,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct AgentSession {
+    agent: &'static str,
+    id: String,
+    path: Option<PathBuf>,
+    title: Option<String>,
+    cwd: Option<String>,
+    started_at: Option<Timestamp>,
+    updated_at: Option<Timestamp>,
+    parent_id: Option<String>,
+    is_subagent: bool,
+    message_count: Option<u64>,
+    matches: Py<PyList>,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct Match {
+    message_id: String,
+    role: &'static str,
+    timestamp: Option<Timestamp>,
+    excerpt: String,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct Found {
+    results: Py<PyList>,
+    errors: Vec<(&'static str, String, String)>,
+    stopped: Option<&'static str>,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
+pub struct AgentUsage {
+    agent: &'static str,
+    hour: String,
+    model: Option<String>,
+    responses: u64,
+    usage: Usage,
+}
+
 described! {
+    Store(agent, path) {
+        /// The others have none: this is for sessions in other places than the agents' own.
+        #[new]
+        fn new(agent: &str, path: PathBuf) -> PyResult<Self> {
+            let agent = named(agent)?.as_str();
+            Ok(Self { agent, path })
+        }
+    };
+    AgentSession(agent, id, path, title, cwd, started_at, updated_at, parent_id, is_subagent, message_count, matches);
+    Match(message_id, role, timestamp, excerpt);
+    Found(results, errors, stopped);
+    AgentUsage(agent, hour, model, responses, usage);
     Text(text);
     Thinking(text, signature);
     ToolCall(id, name, args);
@@ -484,6 +547,107 @@ impl From<antigravity::Scan> for TranscriptScan {
             messages: scan.messages,
             started_at: scan.started_at,
             updated_at: scan.updated_at,
+        }
+    }
+}
+
+/// An agent by its name.
+fn named(name: &str) -> PyResult<tracestore::Agent> {
+    name.parse()
+        .map_err(|error: tracestore::UnknownAgent| PyValueError::new_err(error.to_string()))
+}
+
+impl From<tracestore::Store> for Store {
+    fn from(store: tracestore::Store) -> Self {
+        Self {
+            agent: store.agent.as_str(),
+            path: store.path,
+        }
+    }
+}
+
+impl Store {
+    pub fn inner(&self) -> PyResult<tracestore::Store> {
+        Ok(tracestore::Store {
+            agent: named(self.agent)?,
+            path: self.path.clone(),
+        })
+    }
+}
+
+impl AgentSession {
+    pub fn new(py: Python<'_>, session: sessions::AgentSession) -> PyResult<Self> {
+        let matches = PyList::empty(py);
+        for found in session.matches {
+            matches.append(Match {
+                message_id: found.message_id,
+                role: found.role.as_str(),
+                timestamp: found.timestamp,
+                excerpt: found.excerpt,
+            })?;
+        }
+        Ok(Self {
+            agent: session.agent.as_str(),
+            id: session.id,
+            path: session.path,
+            title: session.title,
+            cwd: session.cwd,
+            started_at: session.started_at,
+            updated_at: session.updated_at,
+            parent_id: session.parent_id,
+            is_subagent: session.is_subagent,
+            message_count: session.message_count,
+            matches: matches.unbind(),
+        })
+    }
+
+    /// What is needed to read it.
+    pub fn inner(&self) -> PyResult<sessions::AgentSession> {
+        Ok(sessions::AgentSession {
+            agent: named(self.agent)?,
+            id: self.id.clone(),
+            path: self.path.clone(),
+            title: self.title.clone(),
+            cwd: self.cwd.clone(),
+            started_at: self.started_at,
+            updated_at: self.updated_at,
+            parent_id: self.parent_id.clone(),
+            is_subagent: self.is_subagent,
+            message_count: self.message_count,
+            matches: Vec::new(),
+        })
+    }
+}
+
+impl Found {
+    pub fn new<'py, T, C: PyClass + Into<PyClassInitializer<C>>>(
+        py: Python<'py>,
+        found: sessions::Found<T>,
+        mut convert: impl FnMut(Python<'py>, T) -> PyResult<C>,
+    ) -> PyResult<Self> {
+        let results = PyList::empty(py);
+        for result in found.results {
+            results.append(Py::new(py, convert(py, result)?)?)?;
+        }
+        let errors = found.errors.into_iter();
+        Ok(Self {
+            results: results.unbind(),
+            errors: errors
+                .map(|error| (error.agent.as_str(), error.place, error.message))
+                .collect(),
+            stopped: found.stopped.map(sessions::Stopped::as_str),
+        })
+    }
+}
+
+impl From<sessions::AgentUsage> for AgentUsage {
+    fn from(row: sessions::AgentUsage) -> Self {
+        Self {
+            agent: row.agent.as_str(),
+            hour: row.hour,
+            model: row.model,
+            responses: row.responses,
+            usage: row.usage.into(),
         }
     }
 }

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import tracestore
-from tracestore import antigravity, claude, codex, opencode, zed
+from tracestore import Store, antigravity, claude, codex, opencode, sessions, zed
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -318,3 +318,43 @@ def test_antigravity_conversations(tmp_path: Path) -> None:
     assert (scan.steps, scan.messages) == (2, 2)
     [row] = antigravity.usage([path], datetime(2026, 1, 1, tzinfo=UTC))
     assert (row.model, row.usage.input) == (None, 3)
+
+
+def test_all_agents(transcript: Path, database: Path, tmp_path: Path) -> None:
+    project = tmp_path / "claude" / "projects" / "-work"
+    project.mkdir(parents=True)
+    transcript.rename(project / "s.jsonl")
+    stores = [Store("claude", tmp_path / "claude"), Store("zed", database)]
+    found = sessions.find(stores=stores)
+    assert found.stopped is None
+    [(agent, place, _message)] = found.errors  # A broken thread
+    assert (agent, place) == ("zed", "b")
+    session, thread = found.results
+    assert (session.agent, session.id, session.message_count) == ("claude", "s", 3)
+    assert (thread.agent, thread.path) == ("zed", database)
+    assert [m.id for m in sessions.read(session).messages] == ["u1", "a1", "u2"]
+
+    found = sessions.find(stores=stores, text="LOOK", folder="/work", limit=1, timeout=60)
+    [session] = found.results
+    match session.matches:
+        case [tracestore.Match(message_id, "user", _, excerpt)]:
+            assert (message_id, excerpt) == ("u1", "Look")
+        case other:
+            pytest.fail(repr(other))
+    assert sessions.find(stores=stores, text="found", ids=["s"], tools=True).results
+    assert sessions.find(stores=stores, limit=1).stopped == "limit"
+
+    rows = sessions.usage(datetime(2026, 12, 1, tzinfo=UTC), stores=stores).results
+    assert [(row.agent, row.usage.input) for row in rows] == [("claude", 1), ("zed", 5)]
+
+
+def test_stores(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    assert not sessions.stores(["codex"])
+    (tmp_path / "sessions").mkdir()
+    [store] = sessions.stores(["codex"])
+    assert (store.agent, store.path) == ("codex", tmp_path)
+    with pytest.raises(ValueError, match="no agent"):
+        Store("gemini", tmp_path)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match="role must be"):
+        sessions.find(stores=[store], role="system")  # ty: ignore[invalid-argument-type]

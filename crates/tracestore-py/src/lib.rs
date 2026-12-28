@@ -14,8 +14,9 @@ use pyo3::prelude::*;
 use tracestore::{Error, MessageFilter, Role};
 
 use types::{
-    Batch, CodexThread, ConversationInfo, Message, OpenCodeSession, Session, SessionInfo,
-    ThreadInfo, ThreadUsage, TranscriptScan, UsageRow,
+    AgentSession, AgentUsage, Batch, CodexThread, ConversationInfo, Found, Message,
+    OpenCodeSession, Session, SessionInfo, Store, ThreadInfo, ThreadUsage, TranscriptScan,
+    UsageRow,
 };
 
 fn raise(error: Error) -> PyErr {
@@ -27,6 +28,18 @@ fn raise(error: Error) -> PyErr {
     }
 }
 
+fn role(name: Option<&str>) -> PyResult<Option<Role>> {
+    match name {
+        None => Ok(None),
+        Some("user") => Ok(Some(Role::User)),
+        Some("assistant") => Ok(Some(Role::Assistant)),
+        Some(other) => {
+            let message = format!("role must be 'user' or 'assistant', not {other:?}");
+            Err(PyValueError::new_err(message))
+        }
+    }
+}
+
 fn filter(
     mentions: Option<String>,
     contains: Option<String>,
@@ -34,19 +47,10 @@ fn filter(
     since: Option<Timestamp>,
     until: Option<Timestamp>,
 ) -> PyResult<MessageFilter> {
-    let role = match role {
-        None => None,
-        Some("user") => Some(Role::User),
-        Some("assistant") => Some(Role::Assistant),
-        Some(other) => {
-            let message = format!("role must be 'user' or 'assistant', not {other:?}");
-            return Err(PyValueError::new_err(message));
-        }
-    };
     Ok(MessageFilter {
         mentions,
         contains,
-        role,
+        role: self::role(role)?,
         since,
         until,
     })
@@ -63,10 +67,12 @@ mod _tracestore {
     #[pymodule_export]
     use super::opencode;
     #[pymodule_export]
+    use super::sessions;
+    #[pymodule_export]
     use super::types::{
-        Batch, Binary, CodexThread, Content, ConversationInfo, FileRef, Message, OpenCodeSession,
-        Session, SessionInfo, Text, Thinking, ThreadInfo, ThreadUsage, ToolCall, ToolResult,
-        TranscriptScan, Url, Usage, UsageRow,
+        AgentSession, AgentUsage, Batch, Binary, CodexThread, Content, ConversationInfo, FileRef,
+        Found, Match, Message, OpenCodeSession, Session, SessionInfo, Store, Text, Thinking,
+        ThreadInfo, ThreadUsage, ToolCall, ToolResult, TranscriptScan, Url, Usage, UsageRow,
     };
     #[pymodule_export]
     use super::zed;
@@ -361,6 +367,88 @@ mod opencode {
     fn usage(py: Python<'_>, db: PathBuf, since: Timestamp) -> PyResult<Vec<UsageRow>> {
         let rows = py.detach(|| core::usage(&db, since)).map_err(raise)?;
         Ok(rows.into_iter().map(UsageRow::from).collect())
+    }
+}
+
+#[pymodule(submodule)]
+mod sessions {
+    use std::time::Duration;
+
+    use super::*;
+    use tracestore::sessions as core;
+
+    /// The arguments of `find`, from a dict that has them all.
+    #[derive(FromPyObject)]
+    #[pyo3(from_item_all)]
+    struct Filter {
+        ids: Vec<String>,
+        folder: Option<PathBuf>,
+        since: Option<Timestamp>,
+        until: Option<Timestamp>,
+        text: Option<String>,
+        role: Option<String>,
+        tools: bool,
+        subagents: bool,
+        offset: usize,
+        limit: Option<usize>,
+        timeout: Option<f64>,
+    }
+
+    impl Filter {
+        fn inner(self, count: bool) -> PyResult<core::Filter> {
+            let timeout = self.timeout.map(Duration::try_from_secs_f64).transpose();
+            Ok(core::Filter {
+                ids: self.ids,
+                folder: self.folder,
+                since: self.since,
+                until: self.until,
+                text: self.text,
+                role: role(self.role.as_deref())?,
+                tools: self.tools,
+                subagents: self.subagents,
+                offset: self.offset,
+                limit: self.limit,
+                count,
+                timeout: timeout.map_err(|error| PyValueError::new_err(error.to_string()))?,
+                cancel: None,
+            })
+        }
+    }
+
+    fn inner(stores: Vec<PyRef<'_, Store>>) -> PyResult<Vec<tracestore::Store>> {
+        stores.iter().map(|store| store.inner()).collect()
+    }
+
+    #[pyfunction]
+    fn stores(py: Python<'_>) -> Vec<Store> {
+        let stores = py.detach(tracestore::stores);
+        stores.into_iter().map(Store::from).collect()
+    }
+
+    #[pyfunction]
+    fn find(
+        py: Python<'_>,
+        stores: Vec<PyRef<'_, Store>>,
+        filter: Filter,
+        count: bool,
+    ) -> PyResult<Found> {
+        let (stores, filter) = (inner(stores)?, filter.inner(count)?);
+        let found = py.detach(|| core::find(&stores, &filter));
+        Found::new(py, found, AgentSession::new)
+    }
+
+    #[pyfunction]
+    fn read(py: Python<'_>, session: PyRef<'_, AgentSession>) -> PyResult<Session> {
+        let session = session.inner()?;
+        let read = py.detach(|| core::read(&session)).map_err(raise)?;
+        Session::new(py, read)
+    }
+
+    #[pyfunction]
+    fn usage(py: Python<'_>, stores: Vec<PyRef<'_, Store>>, since: Timestamp) -> PyResult<Found> {
+        let stores = inner(stores)?;
+        let found = py.detach(|| core::usage(&stores, since));
+        Found::new(py, found, |_, row| Ok(AgentUsage::from(row)))
     }
 }
 

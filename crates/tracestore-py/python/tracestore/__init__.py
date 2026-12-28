@@ -2,23 +2,28 @@
 
 Each agent has a module (:mod:`~tracestore.antigravity`, :mod:`~tracestore.claude`,
 :mod:`~tracestore.codex`, :mod:`~tracestore.opencode`, :mod:`~tracestore.zed`) whose functions
-return the same classes.
+return the same classes. :mod:`~tracestore.sessions` has the sessions of all of them at once.
 Nothing is stored or cached, and the agents' files are only read. Every function blocks, with
 the interpreter released: call it in a thread from async code.
 """
 
-from tracestore import antigravity, claude, codex, opencode, zed
+from tracestore import antigravity, claude, codex, opencode, sessions, zed
 from tracestore._tracestore import (
+    AgentSession,
+    AgentUsage,
     Batch,
     Binary,
     CodexThread,
     Content,
     ConversationInfo,
     FileRef,
+    Found,
+    Match,
     Message,
     OpenCodeSession,
     Session,
     SessionInfo,
+    Store,
     Text,
     Thinking,
     ThreadInfo,
@@ -38,6 +43,8 @@ type ContentItem = str | Binary | Url | FileRef
 """Something in a prompt or a tool's result."""
 
 __all__ = [
+    "AgentSession",
+    "AgentUsage",
     "Batch",
     "Binary",
     "CodexThread",
@@ -45,11 +52,14 @@ __all__ = [
     "ContentItem",
     "ConversationInfo",
     "FileRef",
+    "Found",
+    "Match",
     "Message",
     "OpenCodeSession",
     "Part",
     "Session",
     "SessionInfo",
+    "Store",
     "Text",
     "Thinking",
     "ThreadInfo",
@@ -64,5 +74,6 @@ __all__ = [
     "claude",
     "codex",
     "opencode",
+    "sessions",
     "zed",
 ]
