@@ -68,6 +68,17 @@ fn asks_all_agents() {
 }
 
 #[test]
+fn a_text_picks_whole_sessions() {
+    let home = Home::new();
+    let filter = Filter {
+        text: Some("done".into()),
+        ..Filter::default()
+    };
+    let calls = r#".messages[].parts[] | select(.type == "tool_call") | .name"#;
+    assert_eq!(values(&query(&home, calls, &filter)), ["Edit"]);
+}
+
+#[test]
 fn an_error_hides_no_other_session() {
     let home = Home::new();
     let jq = r#".id, if .agent == "codex" then error("no") else 1 end"#;

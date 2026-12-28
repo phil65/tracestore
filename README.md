@@ -126,7 +126,7 @@ The input is a session like this one. In Rust all types can be made such JSON (`
       "model": "claude-opus-5-6",
       "stop_reason": "tool_use",
       "usage": {"input": 10, "output": 200, "cache_read": 0, "cache_write": 0},
-      "text": "Let me look.",
+      "text": "<thinking>\nThe form, probably.\n</thinking>\nLet me look.",
       "parts": [
         {"type": "thinking", "text": "The form, probably."},
         {"type": "text", "text": "Let me look."},
@@ -151,6 +151,7 @@ The input is a session like this one. In Rust all types can be made such JSON (`
 }
 ```
 
+- A message's `text` is what was said and thought, without tool calls and their results.
 - What isn't known is left out, as are the signatures of thoughts. `matches` is there if there was a
   text to look for. Other content is `{"type": "url", "kind": "image", "url": ...}` and
   `{"type": "file_ref", "id": ...}`. Of files there are only the type and the size; their data is in

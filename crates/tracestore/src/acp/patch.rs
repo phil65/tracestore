@@ -119,6 +119,8 @@ pub(super) fn parse(text: &str, cwd: Option<&Path>) -> Vec<Change> {
             }));
             continue;
         }
+        // Another patch can follow
+        known &= line.trim_end() != "*** End Patch";
         let Some(change) = changes.last_mut().filter(|_| known) else {
             continue;
         };
@@ -292,5 +294,9 @@ mod tests {
         let unknown = "*** Delete File: /c.py\n*** Update File: a.py\n@@\n-x\n+y";
         assert_eq!(parse(unknown, None).len(), 1);
         assert!(parse("no patch", None).is_empty());
+        let one = "*** Begin Patch\n*** Add File: /c.py\n+x\n*** End Patch\n";
+        let changes = parse(&format!("{one}\n{one}\n"), None);
+        assert_eq!(text(&changes).matches("@@ -0,0 +1,1 @@\n+x\n").count(), 2);
+        assert_eq!(text(&changes), text(&parse(one, None)).repeat(2));
     }
 }

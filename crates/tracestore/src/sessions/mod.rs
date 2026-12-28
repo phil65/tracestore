@@ -12,6 +12,7 @@ mod ordered;
 #[cfg(feature = "jq")]
 mod query;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -189,11 +190,14 @@ pub fn find(stores: &[Store], filter: &Filter) -> Found {
     let mut found = Found::default();
     let picked = Picked::new(stores, filter, &stop, &mut found);
     let look = |item: &Item| {
-        if picked.search.is_none() {
+        let Some(search) = &picked.search else {
             return Ok(Some(picked.reader.counted(&item.session)?));
-        }
-        let hit = picked.read(&item.session)?;
-        Ok(hit.map(|(session, matches)| counted(&item.session, &session, matches)))
+        };
+        Ok(match search.look(&picked.reader, &item.session)? {
+            Some((session, matches)) => Some(counted(&item.session, &session, matches)),
+            // There can be nothing to read
+            None => search.in_title(&item.session).then(|| item.session.clone()),
+        })
     };
     if picked.search.is_none() && !filter.count {
         let sessions = picked.items.into_iter().map(|item| item.session);
@@ -276,6 +280,7 @@ impl<'f> Picked<'f> {
     }
 
     /// A session, with its matches if there is a text to look for. None if it hasn't the text.
+    #[cfg(feature = "jq")]
     pub(crate) fn read(
         &self,
         session: &AgentSession,
@@ -509,72 +514,87 @@ pub struct AgentUsage {
 /// what a thread used in all: that counts in the hour the thread was last updated.
 #[must_use]
 pub fn usage(stores: &[Store], since: Timestamp) -> Found<AgentUsage> {
-    let read: Vec<_> = stores
-        .par_iter()
+    let read: Vec<_> = list::groups(stores)
+        .into_par_iter()
         .with_max_len(1)
-        .map(|store| (store, used(store, since)))
+        .map(|(agent, paths)| (agent, used(agent, &paths, since)))
         .collect();
     let mut found = Found::default();
-    let mut failed = |store: &Store, error: Error| {
-        found.errors.push(StoreError {
-            agent: store.agent,
-            place: store.path.to_string_lossy().into_owned(),
-            message: error.to_string(),
-        });
-    };
-    for (store, rows) in read {
-        match rows {
-            Ok(rows) => found.results.extend(rows.into_iter().map(|row| AgentUsage {
-                agent: store.agent,
-                hour: row.hour,
-                model: row.model,
-                responses: row.responses,
-                usage: row.usage,
-            })),
-            Err(error) => failed(store, error),
+    let mut sums: BTreeMap<_, (u64, Usage)> = BTreeMap::new();
+    for (agent, (rows, failed)) in read {
+        for row in rows {
+            let sum = sums.entry((row.hour, agent, row.model)).or_default();
+            sum.0 += row.responses;
+            sum.1 += row.usage;
         }
+        found
+            .errors
+            .extend(failed.into_iter().map(|(path, error)| StoreError {
+                agent,
+                place: path.to_string_lossy().into_owned(),
+                message: error.to_string(),
+            }));
     }
-    let key = |row: &AgentUsage| (row.hour.clone(), row.agent, row.model.clone());
-    found.results.sort_by_cached_key(key);
+    let rows = sums.into_iter();
+    found.results = rows
+        .map(|((hour, agent, model), (responses, usage))| AgentUsage {
+            agent,
+            hour,
+            model,
+            responses,
+            usage,
+        })
+        .collect();
     found
 }
 
-fn used(store: &Store, since: Timestamp) -> Result<Vec<UsageRow>, Error> {
-    let path = &store.path;
+/// What the stores of a group used, and what of them couldn't be read.
+fn used(
+    agent: Agent,
+    paths: &[PathBuf],
+    since: Timestamp,
+) -> (Vec<UsageRow>, Vec<(PathBuf, Error)>) {
+    let path = &paths[0];
     let recent = |path: &PathBuf| modified(path).is_none_or(|time| time >= since);
-    match store.agent {
+    let mut failed = Vec::new();
+    let rows = match agent {
         Agent::Antigravity => {
-            let listing = antigravity::conversations(std::slice::from_ref(path));
-            let paths = listing.conversations.into_iter();
+            let conversations = antigravity::conversations(paths).conversations.into_iter();
             // The short one is enough
-            let paths: Vec<PathBuf> = paths
+            let paths: Vec<PathBuf> = conversations
                 .filter_map(|it| it.short_transcript.or(it.transcript))
                 .collect();
             Ok(antigravity::usage(&paths, since))
         }
         Agent::Claude => {
-            let (transcripts, failed) = list::transcripts(path, true);
-            if let Some((path, source)) = failed.into_iter().next() {
-                return Err(Error::Io { path, source });
-            }
+            let (transcripts, folders) = list::transcripts(path, true);
             let paths = transcripts.into_iter().map(|transcript| transcript.path);
+            failed.extend(folders.into_iter().map(|(path, source)| {
+                let error = Error::Io {
+                    path: path.clone(),
+                    source,
+                };
+                (path, error)
+            }));
             claude::usage(&paths.filter(recent).collect::<Vec<_>>(), since)
         }
-        Agent::Codex => Ok(codex::usage(&codex::rollouts(path, true)?, since)),
+        Agent::Codex => codex::rollouts(path, true).map(|paths| codex::usage(&paths, since)),
         Agent::OpenCode => opencode::usage(path, since),
-        Agent::Zed => {
-            let threads = zed::usage(path, Some(since))?;
-            Ok(threads
-                .into_iter()
-                .filter_map(|thread| {
-                    Some(UsageRow {
-                        hour: thread.updated_at?.strftime("%Y-%m-%dT%H").to_string(),
-                        model: thread.model,
-                        responses: 0,
-                        usage: thread.usage,
-                    })
+        Agent::Zed => zed::usage(path, Some(since)).map(|threads| {
+            let rows = threads.into_iter().filter_map(|thread| {
+                Some(UsageRow {
+                    hour: thread.updated_at?.strftime("%Y-%m-%dT%H").to_string(),
+                    model: thread.model,
+                    responses: 0,
+                    usage: thread.usage,
                 })
-                .collect())
-        }
-    }
+            });
+            rows.collect()
+        }),
+    };
+    let rows = rows.unwrap_or_else(|error| {
+        failed.push((path.clone(), error));
+        Vec::new()
+    });
+    (rows, failed)
 }

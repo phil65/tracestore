@@ -399,6 +399,10 @@ mod tests {
             r#""ä""#,
         ];
         assert_eq!(outputs(made, &Value::Null), expected);
+        // More than a float can be, which JSON parsers refuse
+        let huge = "1e500, -1e500, (reduce range(1100) as $_ (1; . * 2)), {\"a\": 1e500}, 1e-500";
+        let expected = ["null", "null", "null", r#"{"a":null}"#, "1e-500"];
+        assert_eq!(outputs(huge, &Value::Null), expected);
     }
 
     #[test]

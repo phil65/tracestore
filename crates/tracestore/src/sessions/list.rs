@@ -88,27 +88,30 @@ impl Listing {
     }
 }
 
-/// The sessions that pass the filter, but for its text; the last active first.
-pub(super) fn list(stores: &[Store], filter: &Filter, stop: &Stop) -> Listing {
-    // The app's index has the CLI's conversations, too
+/// The stores by what is read at once: Antigravity's together, as the app's index has the CLI's
+/// conversations, too, and a conversation can be in several; each other one alone.
+pub(super) fn groups(stores: &[Store]) -> Vec<(Agent, Vec<PathBuf>)> {
     let (antigravity, others): (Vec<&Store>, Vec<&Store>) = stores
         .iter()
         .partition(|store| store.agent == Agent::Antigravity);
-    let mut groups = vec![antigravity];
-    groups.extend(others.into_iter().map(|store| vec![store]));
-    groups.retain(|group| !group.is_empty());
-    let read: Vec<Listing> = groups
+    let paths = antigravity.iter().map(|store| store.path.clone()).collect();
+    let mut groups = vec![(Agent::Antigravity, paths)];
+    groups.extend(others.iter().map(|it| (it.agent, vec![it.path.clone()])));
+    groups.retain(|(_, paths)| !paths.is_empty());
+    groups
+}
+
+/// The sessions that pass the filter, but for its text; the last active first.
+pub(super) fn list(stores: &[Store], filter: &Filter, stop: &Stop) -> Listing {
+    let read: Vec<Listing> = groups(stores)
         .par_iter()
         .with_max_len(1)
-        .map(|group| match group[0].agent {
-            Agent::Antigravity => {
-                let roots: Vec<_> = group.iter().map(|store| store.path.clone()).collect();
-                list_antigravity(&roots)
-            }
-            Agent::Claude => list_claude(&group[0].path, filter, stop),
-            Agent::Codex => list_codex(&group[0].path, filter, stop),
-            Agent::OpenCode => list_opencode(&group[0].path, filter),
-            Agent::Zed => list_zed(&group[0].path, filter),
+        .map(|(agent, paths)| match agent {
+            Agent::Antigravity => list_antigravity(paths),
+            Agent::Claude => list_claude(&paths[0], filter, stop),
+            Agent::Codex => list_codex(&paths[0], filter, stop),
+            Agent::OpenCode => list_opencode(&paths[0], filter),
+            Agent::Zed => list_zed(&paths[0], filter),
         })
         .collect();
     let mut listing = Listing::default();
@@ -250,11 +253,13 @@ pub(super) fn transcripts(root: &Path, subagents: bool) -> (Vec<Transcript>, Fai
                     let mut folders = vec![path.join("subagents")];
                     while let Some(path) = folders.pop() {
                         // Most sessions have no such folder
-                        for path in folder(&path).unwrap_or_default() {
+                        for entry in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+                            let path = entry.path();
                             if is_transcript(&path) {
                                 let parent = Some(parent.clone());
                                 found.push(Transcript { path, parent });
-                            } else if path.extension().is_none() {
+                            } else if entry.file_type().is_ok_and(|it| it.is_dir()) {
+                                // Not a link, which can lead back
                                 folders.push(path);
                             }
                         }

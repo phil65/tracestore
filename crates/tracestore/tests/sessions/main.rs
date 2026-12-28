@@ -221,6 +221,104 @@ fn a_broken_store_hides_nothing() {
     assert!(!used.results.is_empty());
 }
 
+/// All agents read a session as a whole when only some of its messages have the text.
+#[test]
+fn a_match_keeps_the_whole_session() {
+    let home = Home::new();
+    let thinks = home.path("claude/projects/-work-app/s3.jsonl");
+    let line = |id: &str, parent: Option<&str>, role: &str, content: serde_json::Value| {
+        serde_json::json!({"type": role, "uuid": id, "parentUuid": parent,
+            "timestamp": "2026-12-08T10:00:00Z", "message": {"role": role, "content": content}})
+    };
+    let thought = serde_json::json!([{"type": "thinking", "thinking": "A deep thought"},
+        {"type": "text", "text": "Hi"}]);
+    let answer = line("a", Some("u"), "assistant", thought);
+    common::lines(&thinks, &[line("u", None, "user", "Hello".into()), answer]);
+    for (wanted, id, count) in [("done", "s1", 4), ("deep thought", "s3", 2)] {
+        for role in [None, Some(Role::Assistant)] {
+            let filter = Filter {
+                role,
+                ..text(wanted)
+            };
+            let found = sessions::find(&home.stores(), &filter);
+            assert_eq!(ids(&found), [id]);
+            assert_eq!(found.results[0].message_count, Some(count));
+            assert_eq!(found.results[0].matches.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_title_is_enough_without_a_transcript() {
+    let home = Home::new();
+    std::fs::remove_dir_all(home.path("gemini/brain")).unwrap();
+    let found = sessions::find(&home.stores(), &text("question"));
+    assert_eq!(ids(&found), ["conv"]);
+    let session = &found.results[0];
+    assert_eq!((&session.path, session.message_count), (&None, None));
+}
+
+#[test]
+fn usage_has_one_row_for_each_model_and_hour() {
+    let home = Home::new();
+    let since = "2026-12-01T00:00:00Z".parse().unwrap();
+    let database = rusqlite::Connection::open(home.path("threads.db")).unwrap();
+    let copy = "INSERT INTO threads SELECT 'z2', summary, updated_at, data_type, data,
+        folder_paths, folder_paths_order FROM threads";
+    database.execute(copy, []).unwrap();
+    let zed = sessions::usage(&home.store(Agent::Zed), since).results;
+    assert_eq!((zed.len(), zed[0].usage.input), (1, 10));
+
+    // A conversation in two of Antigravity's folders is one
+    let logs = "brain/conv/.system_generated/logs";
+    let other = home.path("other").join(logs);
+    std::fs::create_dir_all(&other).unwrap();
+    let file = "transcript_full.jsonl";
+    let source = home.path("gemini").join(logs).join(file);
+    std::fs::copy(source, other.join(file)).unwrap();
+    let mut stores = home.store(Agent::Antigravity);
+    let once = sessions::usage(&stores, since).results;
+    assert_eq!(once.len(), 1);
+    stores.push(Store {
+        agent: Agent::Antigravity,
+        path: home.path("other"),
+    });
+    assert_eq!(sessions::usage(&stores, since).results, once);
+}
+
+#[test]
+#[cfg(unix)]
+fn usage_has_what_can_be_read() {
+    let home = Home::new();
+    let store = home.store(Agent::Claude);
+    let since = "2026-12-01T00:00:00Z".parse().unwrap();
+    let all = sessions::usage(&store, since);
+    // A folder that can't be opened, for root neither
+    let project = home.path("claude/projects/loop");
+    std::os::unix::fs::symlink("loop", project).unwrap();
+    let found = sessions::usage(&store, since);
+    assert_eq!((found.results, found.errors.len()), (all.results, 1));
+}
+
+#[test]
+fn finds_subagents_in_any_folder() {
+    let home = Home::new();
+    let folder = home.path("claude/projects/-work-app/s1/subagents");
+    let known = folder.join("workflows/w/agent-s1.jsonl");
+    std::fs::create_dir_all(folder.join("run.1")).unwrap();
+    std::fs::copy(known, folder.join("run.1/agent-s2.jsonl")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("..", folder.join("up")).unwrap();
+    let filter = Filter {
+        subagents: true,
+        ..Filter::default()
+    };
+    let found = sessions::find(&home.store(Agent::Claude), &filter);
+    let mut ids = ids(&found);
+    ids.sort_unstable();
+    assert_eq!(ids, ["agent-s1", "agent-s2", "s1"]);
+}
+
 #[test]
 fn a_broken_session_hides_nothing() {
     let home = Home::new();

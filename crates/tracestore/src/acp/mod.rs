@@ -189,7 +189,8 @@ impl Replay<'_> {
 
     /// The ID of a message, or one like it: a message of ours can be several.
     fn id(&mut self, id: &str) -> String {
-        let mut new = if id.is_empty() { "message" } else { id }.to_owned();
+        let id = if id.is_empty() { "message" } else { id };
+        let mut new = id.to_owned();
         let mut count = 1;
         while !self.ids.insert(new.clone()) {
             count += 1;

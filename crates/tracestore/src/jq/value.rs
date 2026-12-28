@@ -211,7 +211,8 @@ impl SerializeStruct for Fields {
 }
 
 /// A value as JSON text of at most `size` bytes, or why that isn't possible. What only jq has is
-/// made JSON: bytes a text, a key that isn't a text one, and what isn't a number null.
+/// made JSON: bytes a text, a key that isn't a text one, and null what isn't a number or is more
+/// than a float can be, which not all JSON parsers take.
 pub(crate) fn json(value: &Val, size: usize) -> Result<String, String> {
     let mut out = Limited {
         text: Vec::new(),
@@ -245,12 +246,15 @@ fn write(value: &Val, out: &mut Limited, depth: usize) -> Result<(), TooMuch> {
         Val::Bool(value) => write!(out, "{value}")?,
         Val::Num(Num::Int(number)) => write!(out, "{number}")?,
         Val::Num(Num::Float(number)) => serde_json::to_writer(out, number)?,
-        // One in the filter, as it is written there
-        Val::Num(Num::Dec(number)) => match serde_json::from_str::<&RawValue>(number) {
-            Ok(number) => out.write_all(number.get().as_bytes())?,
-            Err(_) => serde_json::to_writer(out, &number.parse::<f64>().ok())?,
-        },
-        Val::Num(number @ Num::BigInt(_)) => write!(out, "{number}")?,
+        // One in the filter as it is written there
+        Val::Num(number @ (Num::Dec(_) | Num::BigInt(_))) => {
+            let text = number.to_string();
+            let float = text.parse().unwrap_or(f64::INFINITY);
+            match serde_json::from_str::<&RawValue>(&text) {
+                Ok(_) if float.is_finite() => out.write_all(text.as_bytes())?,
+                _ => serde_json::to_writer(out, &float)?,
+            }
+        }
         Val::TStr(text) | Val::BStr(text) => {
             serde_json::to_writer(out, &String::from_utf8_lossy(text))?;
         }

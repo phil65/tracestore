@@ -146,6 +146,13 @@ fn everything_has_a_place() {
         ..Session::default()
     };
     let listed = &found.results[0];
+    let mut nameless = session.clone();
+    nameless.messages.iter_mut().for_each(|it| it.id.clear());
+    let updates = checked(acp::replay(listed, nameless), &listed.id);
+    let ids = updates.iter().filter_map(|it| it["messageId"].as_str());
+    let expected = ["message", "message-2", "message-3", "message-4"];
+    assert_eq!(ids.collect::<Vec<_>>(), expected);
+
     let updates = checked(acp::replay(listed, session), &listed.id);
     // No ID is there twice
     let ids = updates.iter().filter_map(|it| it["messageId"].as_str());
