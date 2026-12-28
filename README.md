@@ -63,6 +63,111 @@ let session = sessions::read(&found.results[0])?;
 - **`message_count` reads the sessions** that are returned: with a `limit` that is quick, for a
   list of everything take `count=False`.
 
+### jq over all sessions
+
+`query` runs a [jq](https://jqlang.org) filter on each of the sessions that the same filters let
+through, the last active first:
+
+```python
+from tracestore import sessions
+
+failed = '.messages[].parts[] | select(.type == "tool_result" and .is_error) | .name'
+found = sessions.query(failed, folder="/home/me/work", limit=100)
+for outputs in found.results:
+    print(outputs.session.agent, outputs.session.id, outputs.values)
+```
+
+In Rust it needs the feature `jq` (`cargo add tracestore --features jq`), and gives JSON:
+
+```rust
+use tracestore::{Jq, Limits, sessions::{self, Filter}};
+
+let jq = Jq::new(".messages | length")?;
+let filter = Filter { limit: Some(100), ..Filter::default() };
+let found = sessions::query(&tracestore::stores(), &jq, &filter, &Limits::default());
+```
+
+The input is a session like this one. In Rust all types can be made such JSON (`Serialize`).
+
+```json
+{
+  "agent": "claude",
+  "id": "0b9f...",
+  "path": "/home/me/.claude/projects/-home-me-work/0b9f....jsonl",
+  "title": "Fix the login",
+  "cwd": "/home/me/work",
+  "started_at": "2026-12-24T09:00:00Z",
+  "updated_at": "2026-12-24T09:05:12.5Z",
+  "is_subagent": false,
+  "message_count": 3,
+  "usage": {"input": 10, "output": 200, "cache_read": 0, "cache_write": 0},
+  "skipped": 0,
+  "messages": [
+    {
+      "id": "u1",
+      "role": "user",
+      "timestamp": "2026-12-24T09:00:00Z",
+      "text": "What is wrong here?",
+      "parts": [
+        {
+          "type": "content",
+          "items": [
+            {"type": "text", "text": "What is wrong here?"},
+            {"type": "binary", "media_type": "image/png", "size": 48213}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a1",
+      "parent_id": "u1",
+      "role": "assistant",
+      "timestamp": "2026-12-24T09:00:04Z",
+      "model": "claude-opus-5-6",
+      "stop_reason": "tool_use",
+      "usage": {"input": 10, "output": 200, "cache_read": 0, "cache_write": 0},
+      "text": "Let me look.",
+      "parts": [
+        {"type": "thinking", "text": "The form, probably."},
+        {"type": "text", "text": "Let me look."},
+        {"type": "tool_call", "id": "t1", "name": "Read", "args": {"file_path": "/home/me/work/login.py"}}
+      ]
+    },
+    {
+      "id": "u2",
+      "role": "user",
+      "text": "",
+      "parts": [
+        {
+          "type": "tool_result",
+          "call_id": "t1",
+          "name": "Read",
+          "content": [{"type": "text", "text": "def login(): ..."}],
+          "is_error": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+- What isn't known is left out, as are the signatures of thoughts. `matches` is there if there was a
+  text to look for. Other content is `{"type": "url", "kind": "image", "url": ...}` and
+  `{"type": "file_ref", "id": ...}`. Of files there are only the type and the size; their data is in
+  the classes (`read`).
+- `args` are the arguments as a value; a string if the agent stored something that isn't JSON.
+- **An error in one session** ends only its own outputs and is in `errors`. A filter that can't be
+  compiled is a `ValueError` (`JqError`) with the line and column.
+- **Limits**: 1000 outputs, 1 MiB of them, a minute; `stopped` says which one ended it. A filter that
+  loops or calls itself without end is stopped, too.
+- What can't be stopped is a filter that asks for more memory than there is in one step
+  (`"x" * 10000000000000`) or nests values a million levels deep: that ends the process. Run filters
+  of people you don't trust in one of its own.
+- The filters are those of [jaq](https://github.com/01mf02/jaq), nearly all of jq 1.8. `env`, `input`,
+  `debug`, `stderr`, `halt` and modules aren't there.
+
+### Places
+
 `sessions.stores()` has the places, in which each agent itself looks. Other ones (a backup, the
 folder of another user) can be given instead: `find(stores=[Store("claude", "backup/.claude")])`.
 

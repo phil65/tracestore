@@ -1,4 +1,6 @@
 mod common;
+#[cfg(feature = "jq")]
+mod query;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -13,7 +13,15 @@ if TYPE_CHECKING:
     from datetime import datetime
     from os import PathLike
 
-    from tracestore._tracestore import Agent, AgentSession, AgentUsage, Found, Session, Store
+    from tracestore._tracestore import (
+        Agent,
+        AgentSession,
+        AgentUsage,
+        Found,
+        Outputs,
+        Session,
+        Store,
+    )
 
     type StrPath = str | PathLike[str]
 
@@ -85,6 +93,71 @@ def find(
         timeout=timeout,
     )
     return _native.find(_places(stores), filters, count)
+
+
+def query(
+    jq: str,
+    *,
+    stores: Iterable[Store] | None = None,
+    ids: Sequence[str] = (),
+    folder: StrPath | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    text: str | None = None,
+    role: Literal["user", "assistant"] | None = None,
+    tools: bool = False,
+    subagents: bool = False,
+    offset: int = 0,
+    limit: int | None = None,
+    timeout: float = 60,
+    outputs: int = 1000,
+    size: int = 1 << 20,
+) -> Found[Outputs]:
+    """Run a jq filter on each session that matches, the last active first.
+
+    Its input is a session as JSON: the fields of :class:`AgentSession`, and ``messages``,
+    ``usage`` and ``skipped`` of :class:`Session`. Parts of messages are objects with a ``type``
+    (``text``, ``thinking``, ``tool_call``, ``tool_result``, ``content``), and so is the content of
+    results and prompts (``text``, ``binary`` with its ``size``, ``url``, ``file_ref``). What isn't
+    known is left out.
+
+    Sessions without an output are left out. An error in one session ends only its own outputs,
+    and is in ``errors``.
+
+    Args:
+        jq: The filter. ``env``, ``input``, ``debug``, ``halt`` and modules aren't there
+        stores: As for :func:`find`, like all others up to ``offset``
+        ids: Only these sessions, subagents among them
+        folder: Only sessions started in this folder or one in it
+        since: Only sessions that were active since
+        until: Only sessions that were active before
+        text: Only sessions with this text
+        role: Look for the text in the messages of this one only
+        tools: Look for the text in the names, arguments and results of tools, too
+        subagents: Also the sessions of subagents
+        offset: Leave out this many of the sessions
+        limit: Look at no more sessions than this
+        timeout: Stop after these seconds, with the outputs until then
+        outputs: Stop after this many outputs
+        size: Stop when the outputs are larger than this, in bytes of JSON
+
+    Raises:
+        ValueError: If the filter can't be compiled, with the place
+    """
+    filters = dict(
+        ids=ids,
+        folder=folder,
+        since=since,
+        until=until,
+        text=text,
+        role=role,
+        tools=tools,
+        subagents=subagents,
+        offset=offset,
+        limit=limit,
+        timeout=timeout,
+    )
+    return _native.query(_places(stores), jq, filters, outputs, size)
 
 
 def read(session: AgentSession) -> Session:

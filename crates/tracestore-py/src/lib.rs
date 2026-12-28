@@ -15,7 +15,7 @@ use tracestore::{Error, MessageFilter, Role};
 
 use types::{
     AgentSession, AgentUsage, Batch, CodexThread, ConversationInfo, Found, Message,
-    OpenCodeSession, Session, SessionInfo, Store, ThreadInfo, ThreadUsage, TranscriptScan,
+    OpenCodeSession, Outputs, Session, SessionInfo, Store, ThreadInfo, ThreadUsage, TranscriptScan,
     UsageRow,
 };
 
@@ -71,8 +71,9 @@ mod _tracestore {
     #[pymodule_export]
     use super::types::{
         AgentSession, AgentUsage, Batch, Binary, CodexThread, Content, ConversationInfo, FileRef,
-        Found, Match, Message, OpenCodeSession, Session, SessionInfo, Store, Text, Thinking,
-        ThreadInfo, ThreadUsage, ToolCall, ToolResult, TranscriptScan, Url, Usage, UsageRow,
+        Found, Match, Message, OpenCodeSession, Outputs, Session, SessionInfo, Store, Text,
+        Thinking, ThreadInfo, ThreadUsage, ToolCall, ToolResult, TranscriptScan, Url, Usage,
+        UsageRow,
     };
     #[pymodule_export]
     use super::zed;
@@ -435,6 +436,28 @@ mod sessions {
         let (stores, filter) = (inner(stores)?, filter.inner(count)?);
         let found = py.detach(|| core::find(&stores, &filter));
         Found::new(py, found, AgentSession::new)
+    }
+
+    #[pyfunction]
+    fn query(
+        py: Python<'_>,
+        stores: Vec<PyRef<'_, Store>>,
+        jq: &str,
+        filter: Filter,
+        outputs: usize,
+        size: usize,
+    ) -> PyResult<Found> {
+        let (stores, filter) = (inner(stores)?, filter.inner(true)?);
+        let limits = tracestore::Limits {
+            outputs,
+            bytes: size,
+        };
+        let found = py.detach(|| {
+            let jq = tracestore::Jq::new(jq)?;
+            Ok(core::query(&stores, &jq, &filter, &limits))
+        });
+        let failed = |error: tracestore::JqError| PyValueError::new_err(error.to_string());
+        Found::new(py, found.map_err(failed)?, Outputs::new)
     }
 
     #[pyfunction]

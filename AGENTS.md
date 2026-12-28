@@ -17,7 +17,10 @@ over all of them. What stays in the consumer: pydantic-ai types, model name norm
 - `crates/tracestore/`: the library.
   - `stores`: the agents and their own places.
   - `sessions/`: all agents at once. `list` (which sessions there are, without reading them),
-    `ordered` (work on many in parallel, results in order), `mod` (filter, search, read, tokens).
+    `ordered` (work on many in parallel, results in order), `mod` (filter, search, read, tokens),
+    `query` (jq over them, feature `jq`).
+  - `json`: the types as JSON (`Serialize`), the shape in the README. `jq/`: filters that can be
+    stopped, and `value` between our types and jq's.
   - `model`: `Session`, `Message`, `Part`, `Content`, `Usage`, `MessageFilter` (and `Matcher`,
     its prepared form: text is checked before a message is converted).
   - `text`: case-insensitive search as Python's `casefold` does it, times, base64, half surrogates.
@@ -38,8 +41,9 @@ over all of them. What stays in the consumer: pydantic-ai types, model name norm
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test -p tracestore
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test -p tracestore --all-features
+cargo check -p tracestore                       # without the features
 cd crates/tracestore-py && uv sync && uv run pytest -q
 uv sync --reinstall-package tracestore          # after Rust changes
 uvx ruff format crates/tracestore-py && uvx ruff check crates/tracestore-py
@@ -62,6 +66,11 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
   first unfinished one and with a limit on the bytes in memory (`ordered`): so a limit stops early
   and the result doesn't depend on timing. No blocking and no loops over items in its tasks: a
   thread that waits for a part of a file can run the next task.
+- **A jq filter can't run away**: jaq asks `Data::lut` at every step, where the time, the cancel flag
+  and the depth of the stack are looked at; it is left by unwinding (so no `panic = "abort"` in
+  programs that use it). A native of jaq's that loops without steps has to be replaced (`range`;
+  look for others when updating jaq). Not limited: memory, values nested a million levels deep.
+- **jq gets what `Serialize` gives** (`the_input_is_the_session_as_json`), without a way over text.
 - **An ID is what the agent takes to resume a session**, never a path.
 - The interpreter is released while reading (`py.detach`).
 - **A prefilter on raw JSON only uses what a match implies**: escapes can hide a text. IDs are

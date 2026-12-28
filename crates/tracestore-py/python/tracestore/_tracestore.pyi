@@ -417,6 +417,16 @@ class Found[T]:
     def stopped(self) -> Literal["limit", "size", "timeout", "cancelled"] | None: ...
 
 @final
+class Outputs:
+    """What a jq filter gave for a session."""
+
+    __match_args__ = ("session", "values")
+    @property
+    def session(self) -> AgentSession: ...
+    @property
+    def values(self) -> list[Any]: ...
+
+@final
 class AgentUsage:
     """What the responses of a model used in one hour (``2026-12-24T08``, UTC)."""
 

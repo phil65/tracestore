@@ -1,10 +1,13 @@
 use indexmap::IndexMap;
 use jiff::Timestamp;
+use serde::Serialize;
 
 use crate::ReadError;
+use crate::json::is_zero;
 use crate::text::Mentions;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     User,
     Assistant,
@@ -20,7 +23,7 @@ impl Role {
 }
 
 /// Token counts. `input` leaves out what was read from or written to the prompt cache.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Usage {
     pub input: u64,
     pub output: u64,
@@ -37,7 +40,8 @@ impl std::ops::AddAssign for Usage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UrlKind {
     Image,
     Audio,
@@ -91,15 +95,20 @@ pub enum Part {
     Content(Vec<Content>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Message {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub role: Role,
     /// None if the stored one can't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
+    #[serde(skip_serializing_if = "is_zero")]
     pub usage: Usage,
     /// The message as text, for display.
     pub text: String,
@@ -107,12 +116,15 @@ pub struct Message {
 }
 
 /// A conversation with its messages, the oldest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Session {
     /// The transcript's path, or the ID in a database.
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Timestamp>,
     pub messages: Vec<Message>,
     /// Of the whole session, what was rewound included.

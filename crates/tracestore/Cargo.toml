@@ -11,10 +11,21 @@ readme = "../../README.md"
 keywords = ["claude", "codex", "antigravity", "opencode", "zed"]
 categories = ["parser-implementations"]
 
+[features]
+# jq filters over the sessions: `sessions::query`
+jq = ["dep:bytes", "dep:jaq-core", "dep:jaq-json", "dep:jaq-std", "serde_json/raw_value"]
+
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 base64.workspace = true
+bytes = { workspace = true, optional = true }
 caseless.workspace = true
 indexmap.workspace = true
+jaq-core = { workspace = true, optional = true }
+jaq-json = { workspace = true, optional = true }
+jaq-std = { workspace = true, optional = true }
 jiff.workspace = true
 jsonlscan.workspace = true
 memchr.workspace = true

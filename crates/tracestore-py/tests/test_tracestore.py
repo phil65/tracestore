@@ -347,6 +347,17 @@ def test_all_agents(transcript: Path, database: Path, tmp_path: Path) -> None:
     rows = sessions.usage(datetime(2026, 12, 1, tzinfo=UTC), stores=stores).results
     assert [(row.agent, row.usage.input) for row in rows] == [("claude", 1), ("zed", 5)]
 
+    calls = '.messages[].parts[] | select(.type == "tool_call") | {name, args}'
+    found = sessions.query(calls, stores=stores, ids=["s"])
+    [(session, values)] = [(it.session.id, it.values) for it in found.results]
+    args = {"n": 1, "x": 1.5, "none": None, "list": [True, "ü"]}
+    assert (session, values) == ("s", [{"name": "grep", "args": args}])
+    found = sessions.query("repeat(1)", stores=stores, outputs=3)
+    assert ([it.values for it in found.results], found.stopped) == ([[1, 1, 1]], "size")
+    assert sessions.query("last(repeat(1))", stores=stores, timeout=0.1).stopped == "timeout"
+    with pytest.raises(ValueError, match=r"no filter foo/0 \(line 1, column 5\)"):
+        sessions.query(".a |foo", stores=stores)
+
 
 def test_stores(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))

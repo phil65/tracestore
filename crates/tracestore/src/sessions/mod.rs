@@ -9,6 +9,8 @@
 
 mod list;
 mod ordered;
+#[cfg(feature = "jq")]
+mod query;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,42 +19,56 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use rayon::prelude::*;
+use serde::Serialize;
 
+use crate::json;
 use crate::text::{Mentions, RawText, modified};
 use crate::{
     Agent, Content, Error, Message, MessageFilter, Part, Role, Session, Store, Usage, UsageRow,
     antigravity, claude, codex, opencode, zed,
 };
 use list::Item;
-pub(crate) use ordered::{Stop, ordered};
+pub(crate) use ordered::Stop;
+use ordered::ordered;
+#[cfg(feature = "jq")]
+pub use query::{Outputs, query};
 
 /// A session of any agent, without its messages.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentSession {
     pub agent: Agent,
     /// As the agent itself calls it: what it takes to resume the session.
     pub id: String,
     /// The transcript, or the database. None if the agent left nothing that can be read.
+    #[serde(serialize_with = "json::path", skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// The folder it was started in.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Timestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Timestamp>,
     /// The session whose subagent it is, if the agent stored that.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub is_subagent: bool,
     /// How many messages [`read`] gives. None if they weren't counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message_count: Option<u64>,
     /// The first messages with the text looked for, at most [`MATCHES`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub matches: Vec<Match>,
 }
 
 /// A message with the text looked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Match {
     pub message_id: String,
     pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<Timestamp>,
     /// What is around the text, on one line.
     pub excerpt: String,
@@ -114,12 +130,13 @@ impl Default for Filter {
 }
 
 /// What was found, the last active session first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Found<T = AgentSession> {
     pub results: Vec<T>,
     /// What couldn't be read.
     pub errors: Vec<StoreError>,
     /// Why there can be more. None if everything was looked at.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stopped>,
 }
 
@@ -134,11 +151,12 @@ impl<T> Default for Found<T> {
 }
 
 /// Why not everything was looked at. What was found is everything up to there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Stopped {
-    /// The number of results was reached.
+    /// The number of sessions was reached.
     Limit,
-    /// The size of the results was reached.
+    /// The outputs of a query reached their number or size.
     Size,
     Timeout,
     Cancelled,
@@ -156,7 +174,7 @@ impl Stopped {
 }
 
 /// A store or a session that couldn't be read; the others are unaffected.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoreError {
     pub agent: Agent,
     /// The file or folder, or the ID of a session.
@@ -182,8 +200,8 @@ pub fn find(stores: &[Store], filter: &Filter) -> Found {
         found.results.extend(sessions);
         return found;
     }
-    picked.each(&stop, &mut found, look, |session, results| {
-        results.push(session);
+    picked.each(&stop, &mut found, look, |session, found| {
+        found.results.push(session);
         None
     });
     found
@@ -275,11 +293,8 @@ impl<'f> Picked<'f> {
         stop: &Stop,
         found: &mut Found<T>,
         work: impl Fn(&Item) -> Result<Option<R>, Error> + Sync,
-        mut keep: impl FnMut(R, &mut Vec<T>) -> Option<Stopped> + Send,
+        mut keep: impl FnMut(R, &mut Found<T>) -> Option<Stopped> + Send,
     ) {
-        let Found {
-            results, errors, ..
-        } = found;
         let (mut seen, mut hits) = (0, 0);
         let take = |result: Result<Option<R>, Error>| {
             let session = &self.items[seen].session;
@@ -291,11 +306,11 @@ impl<'f> Picked<'f> {
                         return None;
                     }
                     let last = hits - self.offset == self.limit && seen < self.items.len();
-                    keep(result, results).or(last.then_some(Stopped::Limit))
+                    keep(result, found).or(last.then_some(Stopped::Limit))
                 }
                 Ok(None) => None,
                 Err(error) => {
-                    errors.push(StoreError {
+                    found.errors.push(StoreError {
                         agent: session.agent,
                         place: session.id.clone(),
                         message: error.to_string(),
@@ -478,11 +493,12 @@ impl<'f> Search<'f> {
 }
 
 /// What the responses of a model used in one hour.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentUsage {
     pub agent: Agent,
     /// `2026-12-24T08`, in UTC.
     pub hour: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// 0 for Zed: it doesn't tell.
     pub responses: u64,

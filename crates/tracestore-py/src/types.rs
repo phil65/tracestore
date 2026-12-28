@@ -247,6 +247,12 @@ pub struct Found {
 }
 
 #[pyclass(frozen, get_all, module = "tracestore")]
+pub struct Outputs {
+    session: Py<AgentSession>,
+    values: Py<PyList>,
+}
+
+#[pyclass(frozen, get_all, module = "tracestore")]
 pub struct AgentUsage {
     agent: &'static str,
     hour: String,
@@ -267,6 +273,7 @@ described! {
     AgentSession(agent, id, path, title, cwd, started_at, updated_at, parent_id, is_subagent, message_count, matches);
     Match(message_id, role, timestamp, excerpt);
     Found(results, errors, stopped);
+    Outputs(session, values);
     AgentUsage(agent, hour, model, responses, usage);
     Text(text);
     Thinking(text, signature);
@@ -636,6 +643,19 @@ impl Found {
                 .map(|error| (error.agent.as_str(), error.place, error.message))
                 .collect(),
             stopped: found.stopped.map(sessions::Stopped::as_str),
+        })
+    }
+}
+
+impl Outputs {
+    pub fn new(py: Python<'_>, outputs: sessions::Outputs) -> PyResult<Self> {
+        let values = PyList::empty(py);
+        for value in outputs.values {
+            values.append(json::to_python(py, value.get())?)?;
+        }
+        Ok(Self {
+            session: Py::new(py, AgentSession::new(py, outputs.session)?)?,
+            values: values.unbind(),
         })
     }
 }
