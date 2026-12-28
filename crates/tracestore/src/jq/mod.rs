@@ -500,7 +500,8 @@ mod tests {
             let expected = Some("the filter calls itself or nests too deep".into());
             assert_eq!(outcome.error, expected, "{code}");
         }
-        let depth = "def f: if . == 0 then 0 else (. - 1 | f) + 1 end; 2000 | f";
-        assert_eq!(outputs(depth, &Value::Null), ["2000"]);
+        // Builds without optimisations need much more stack for each level
+        let depth = "def f: if . == 0 then 0 else (. - 1 | f) + 1 end; 1000 | f";
+        assert_eq!(outputs(depth, &Value::Null), ["1000"]);
     }
 }

@@ -223,9 +223,13 @@ fn write_patch(out: &mut String, change: &Change) -> std::fmt::Result {
     Ok(())
 }
 
-/// A path as Git writes it: in quotes if there is something unusual in it.
+/// A path as Git writes it: with `/`, also on Windows, and in quotes if there is something unusual
+/// in it.
 fn quoted(path: &Path) -> String {
-    let path = path.to_string_lossy();
+    let mut path = path.to_string_lossy();
+    if cfg!(windows) {
+        path = path.replace('\\', "/").into();
+    }
     let usual = |byte: u8| (0x20..0x7f).contains(&byte) && !matches!(byte, b'"' | b'\\');
     if path.bytes().all(usual) {
         return path.into_owned();
