@@ -67,9 +67,9 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
 | --- | --- | --- | --- | --- |
 | Claude Code transcripts | none published | Claude Code of December 2026 | `claude/` | compare with new transcripts; `clawd-code-sdk` models |
 | Antigravity transcripts | none published | Antigravity of December 2026 | `antigravity/` | the index' columns, new step types in transcripts |
-| Codex rollouts | <https://github.com/openai/codex> (`codex-rs/history`, `codex-rs/rollout`, `core/src/session/rollout_reconstruction.rs`, `core/src/context/contextual_user_message.rs`) | 0.180, reads 0.42 and later | `codex/` | `RolloutItem`, `ResponseItem`, `RolloutFileName`, `CONTEXTUAL_USER_FRAGMENT_MATCHERS` |
-| OpenCode sessions | <https://github.com/anomalyco/opencode> (`packages/core/src/session/{sql,history,blob}.ts`, `packages/schema/src/session-message.ts`) | 2.6.7 | `opencode.rs` | the tables and `SessionMessage.Info` |
-| Zed threads | <https://github.com/zed-industries/zed> (`crates/agent/src/db.rs`, `thread.rs`) | 0.3.0, reads 0.1.0 and 0.2.0 | `zed.rs` | `DbThread::VERSION` |
+| Codex rollouts | <https://github.com/openai/codex> (`codex-rs/history`, `codex-rs/rollout`, `core/src/session/rollout_reconstruction.rs`, `core/src/context/contextual_user_message.rs`) | `.repodeck.toml`, reads 0.42 and later | `codex/` | `RolloutItem`, `ResponseItem`, `RolloutFileName`, `CONTEXTUAL_USER_FRAGMENT_MATCHERS` |
+| OpenCode sessions | <https://github.com/anomalyco/opencode> (`packages/core/src/session/{sql,history,blob}.ts`, `packages/schema/src/session-message.ts`) | `.repodeck.toml` | `opencode.rs` | the tables and `SessionMessage.Info` |
+| Zed threads | <https://github.com/zed-industries/zed> (`crates/agent/src/db.rs`, `thread.rs`) | `.repodeck.toml`, reads 0.1.0 and 0.2.0 | `zed.rs` | `DbThread::VERSION` |
 
 ## Releasing
 

@@ -1,0 +1,44 @@
+#:schema https://raw.githubusercontent.com/phil65/repodeck/main/schema/repodeck.schema.json
+schema_version = 1
+
+[[watch]]
+name = "Codex rollouts"
+type = "github-release"
+repo = "openai/codex"
+prefix = "rust-v"
+pin = "rust-v0.180.0"
+code = ["crates/tracestore/src/codex/"]
+
+[[watch]]
+name = "OpenCode sessions"
+type = "github-release"
+repo = "anomalyco/opencode"
+prefix = "v"
+pin = "v2.6.7"
+code = ["crates/tracestore/src/opencode.rs"]
+
+[[watch]]
+name = "Zed threads (DbThread::VERSION)"
+type = "manual"
+url = "https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs"
+pin = "0.3.0"
+cadence = "90d"
+code = ["crates/tracestore/src/zed.rs"]
+
+[[watch]]
+name = "Claude Code transcripts"
+type = "manual"
+url = "https://github.com/anthropics/claude-code/releases"
+pin = "December 2026"
+notes = "No published format: compare with new transcripts."
+cadence = "90d"
+code = ["crates/tracestore/src/claude/"]
+
+[[watch]]
+name = "Antigravity transcripts"
+type = "manual"
+url = "https://github.com/google-antigravity/antigravity-cli/releases"
+pin = "December 2026"
+notes = "No published format: compare with new transcripts."
+cadence = "90d"
+code = ["crates/tracestore/src/antigravity/"]
