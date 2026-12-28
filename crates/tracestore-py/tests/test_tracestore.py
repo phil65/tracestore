@@ -349,9 +349,14 @@ def test_all_agents(transcript: Path, database: Path, tmp_path: Path) -> None:
 
     calls = '.messages[].parts[] | select(.type == "tool_call") | {name, args}'
     found = sessions.query(calls, stores=stores, ids=["s"])
-    [(session, values)] = [(it.session.id, it.values) for it in found.results]
+    [(name, values)] = [(it.session.id, it.values) for it in found.results]
     args = {"n": 1, "x": 1.5, "none": None, "list": [True, "ü"]}
-    assert (session, values) == ("s", [{"name": "grep", "args": args}])
+    assert (name, values) == ("s", [{"name": "grep", "args": args}])
+    updates = [it["update"] for it in sessions.replay(found.results[0].session)]
+    kinds = [update["sessionUpdate"] for update in updates]
+    assert kinds[1:4] == ["user_message", "tool_call_update", "tool_call_update"]
+    assert updates[1]["content"][1]["mimeType"] == "image/png"
+    assert (updates[2]["rawInput"], updates[3]["status"]) == (args, "failed")
     found = sessions.query("repeat(1)", stores=stores, outputs=3)
     assert ([it.values for it in found.results], found.stopped) == ([[1, 1, 1]], "size")
     assert sessions.query("last(repeat(1))", stores=stores, timeout=0.1).stopped == "timeout"

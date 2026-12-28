@@ -4,7 +4,7 @@ A store is a place with the sessions of an agent: :func:`stores` has the agents'
 be read, a store or a session, is in ``errors`` next to what the others have.
 """
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from tracestore import _tracestore
 
@@ -167,6 +167,21 @@ def read(session: AgentSession) -> Session:
         OSError: If it can't be read, or isn't there any more
     """
     return _native.read(session)
+
+
+def replay(session: AgentSession) -> list[dict[str, Any]]:
+    """A session as messages of the Agent Client Protocol (ACP), version 2.
+
+    These are the parameters of the ``session/update`` notifications that an agent sends for
+    ``session/resume`` with ``replayFrom: start``: messages and thoughts, tool calls with their
+    results, then ``replay_complete`` and the state ``idle``. The file, search and command tools
+    of Claude Code and Codex have a kind, a title, locations and diffs. The time, model and tokens
+    of a message are in ``_meta`` (``tracestore/timestamp`` and so on).
+
+    Raises:
+        OSError: If it can't be read, or isn't there any more
+    """
+    return _native.replay(session)
 
 
 def usage(since: datetime, *, stores: Iterable[Store] | None = None) -> Found[AgentUsage]:

@@ -25,6 +25,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/phil65/tracestore"
 Repository = "https://github.com/phil65/tracestore"
+"Spec: Agent Client Protocol v2" = "https://github.com/agentclientprotocol/agent-client-protocol"
 "Spec: Codex rollouts" = "https://github.com/openai/codex/tree/main/codex-rs/rollout"
 "Spec: OpenCode sessions" = "https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/session-message.ts"
 "Spec: Zed threads" = "https://github.com/zed-industries/zed/blob/main/crates/agent/src/db.rs"

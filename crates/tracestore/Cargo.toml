@@ -12,6 +12,8 @@ keywords = ["claude", "codex", "antigravity", "opencode", "zed"]
 categories = ["parser-implementations"]
 
 [features]
+# Sessions as messages of the Agent Client Protocol: `acp::replay`
+acp = ["dep:agent-client-protocol-schema"]
 # jq filters over the sessions: `sessions::query`
 jq = ["dep:bytes", "dep:jaq-core", "dep:jaq-json", "dep:jaq-std", "serde_json/raw_value"]
 
@@ -19,6 +21,7 @@ jq = ["dep:bytes", "dep:jaq-core", "dep:jaq-json", "dep:jaq-std", "serde_json/ra
 all-features = true
 
 [dependencies]
+agent-client-protocol-schema = { workspace = true, optional = true }
 base64.workspace = true
 bytes = { workspace = true, optional = true }
 caseless.workspace = true

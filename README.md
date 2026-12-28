@@ -166,6 +166,38 @@ The input is a session like this one. In Rust all types can be made such JSON (`
 - The filters are those of [jaq](https://github.com/01mf02/jaq), nearly all of jq 1.8. `env`, `input`,
   `debug`, `stderr`, `halt` and modules aren't there.
 
+### Sessions as ACP messages
+
+`replay` has a session as the notifications (`session/update`) that an agent sends in version 2 of
+the [Agent Client Protocol](https://agentclientprotocol.com) when a client asks for the history
+(`session/resume` with `replayFrom: start`). So a client can show an old session without the agent.
+
+```python
+from tracestore import sessions
+
+[session] = sessions.find(text="race condition", limit=1).results
+for notification in sessions.replay(session):
+    print(notification["sessionId"], notification["update"]["sessionUpdate"])
+```
+
+In Rust it needs the feature `acp`, and gives the types of the crate `agent-client-protocol-schema`:
+
+```rust
+use tracestore::{acp, sessions};
+
+let updates = acp::replay(&session, sessions::read(&session)?);
+```
+
+- Messages and thoughts come whole. A tool call comes twice, when it is made and with its result; one
+  without a result is `cancelled`. At the end are the size of the context (Claude Code and Codex),
+  `replay_complete` and the state `idle`.
+- `rawInput` and `rawOutput` are always there. The file, search and command tools of Claude Code and
+  Codex have a kind, a title, locations and diffs, too. The line numbers of the diffs are counted from
+  1, as the agents don't store the real ones, and a file that was overwritten looks like a new one.
+- The time, model, tokens and stop reason of a message, for which ACP has no place, are in `_meta`:
+  `tracestore/timestamp`, `tracestore/model`, `tracestore/usage`, `tracestore/stopReason`,
+  `tracestore/endedAt` (of a tool's result).
+
 ### Places
 
 `sessions.stores()` has the places, in which each agent itself looks. Other ones (a backup, the

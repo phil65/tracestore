@@ -1,3 +1,5 @@
+#[cfg(feature = "acp")]
+mod acp;
 mod common;
 #[cfg(feature = "jq")]
 mod query;

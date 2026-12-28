@@ -11,6 +11,7 @@ authors = ["Philipp Temminghoff <philipptemminghoff@googlemail.com>"]
 repository = "https://github.com/phil65/tracestore"
 
 [workspace.dependencies]
+agent-client-protocol-schema = { version = "1.26", default-features = false, features = ["unstable_protocol_v2"] }
 base64 = "0.23"
 bytes = "1"
 caseless = "0.2"

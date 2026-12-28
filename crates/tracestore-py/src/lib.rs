@@ -468,6 +468,20 @@ mod sessions {
     }
 
     #[pyfunction]
+    fn replay<'py>(
+        py: Python<'py>,
+        session: PyRef<'_, AgentSession>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let session = session.inner()?;
+        let text = py.detach(|| {
+            let updates = tracestore::acp::replay(&session, core::read(&session).map_err(raise)?);
+            serde_json::to_string(&updates)
+                .map_err(|error| PyValueError::new_err(error.to_string()))
+        });
+        json::to_python(py, &text?)
+    }
+
+    #[pyfunction]
     fn usage(py: Python<'_>, stores: Vec<PyRef<'_, Store>>, since: Timestamp) -> PyResult<Found> {
         let stores = inner(stores)?;
         let found = py.detach(|| core::usage(&stores, since));

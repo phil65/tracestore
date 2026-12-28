@@ -10,8 +10,11 @@
 //! object with a `type`. What isn't known is left out, as are the signatures of thoughts. Of a
 //! file there are only the type and the size.
 //!
-//! Feature `jq`: [`sessions::query`] runs a jq filter on them.
+//! Feature `jq`: [`sessions::query`] runs a jq filter on them. Feature `acp`: [`acp::replay`] has
+//! a session as messages of the Agent Client Protocol.
 
+#[cfg(feature = "acp")]
+pub mod acp;
 mod de;
 mod error;
 #[cfg(feature = "jq")]

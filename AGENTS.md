@@ -21,6 +21,9 @@ over all of them. What stays in the consumer: pydantic-ai types, model name norm
     `query` (jq over them, feature `jq`).
   - `json`: the types as JSON (`Serialize`), the shape in the README. `jq/`: filters that can be
     stopped, and `value` between our types and jq's.
+  - `acp/`: a session as ACP v2 notifications (feature `acp`), with the types of
+    `agent-client-protocol-schema`, the crate agentpool-rs uses (keep the major version in step).
+    `tools` knows what the tools of Claude Code and Codex do, `patch` makes Git patches of edits.
   - `model`: `Session`, `Message`, `Part`, `Content`, `Usage`, `MessageFilter` (and `Matcher`,
     its prepared form: text is checked before a message is converted).
   - `text`: case-insensitive search as Python's `casefold` does it, times, base64, half surrogates.
@@ -90,6 +93,7 @@ A release build compiles SQLite and takes minutes; debug builds are enough for c
 | Antigravity transcripts | none published | Antigravity of December 2026 | `antigravity/` | the index' columns, new step types in transcripts |
 | Codex rollouts | <https://github.com/openai/codex> (`codex-rs/history`, `codex-rs/rollout`, `core/src/session/rollout_reconstruction.rs`, `core/src/context/contextual_user_message.rs`) | `.repodeck.toml`, reads 0.42 and later | `codex/` | `RolloutItem`, `ResponseItem`, `RolloutFileName`, `CONTEXTUAL_USER_FRAGMENT_MATCHERS` |
 | OpenCode sessions | <https://github.com/anomalyco/opencode> (`packages/core/src/session/{sql,history,blob}.ts`, `packages/schema/src/session-message.ts`) | `.repodeck.toml` | `opencode.rs` | the tables and `SessionMessage.Info` |
+| Agent Client Protocol v2 | <https://github.com/agentclientprotocol/agent-client-protocol> (`schema`, `docs/protocol/v2`) | `agent-client-protocol-schema` in `Cargo.toml`, a draft (`unstable_protocol_v2`) | `acp/` | `SessionUpdate`, `ToolCallUpdate`, `Diff` |
 | Zed threads | <https://github.com/zed-industries/zed> (`crates/agent/src/db.rs`, `thread.rs`) | `.repodeck.toml`, reads 0.1.0 and 0.2.0 | `zed.rs` | `DbThread::VERSION` |
 
 Where the agents look (`stores.rs`), as checked in December 2026: Claude Code's own help
