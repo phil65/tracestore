@@ -1362,7 +1362,7 @@ dependencies = [
 
 [[package]]
 name = "tracestore"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "agent-client-protocol-schema",
  "base64 0.23.1",
@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "tracestore-py"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jiff 0.2.46",
  "pyo3",
