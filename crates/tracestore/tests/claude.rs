@@ -192,7 +192,7 @@ fn sessions_follow_compactions_but_claude_reads_the_current_conversation() {
         path: dir.path().to_owned(),
     };
     let stores = &[store];
-    let project = dir.path().join("projects/work");
+    let project = dir.path().join("projects").join("work");
     fs::create_dir_all(&project).unwrap();
     let boundary = |id, parent, anchor, kept| {
         json!({"type": "system", "subtype": "compact_boundary", "uuid": id,
@@ -259,7 +259,7 @@ fn sessions_follow_compactions_but_claude_reads_the_current_conversation() {
 #[test]
 fn a_broken_logical_link_keeps_the_current_conversation() {
     let dir = tempfile::tempdir().unwrap();
-    let project = dir.path().join("projects/work");
+    let project = dir.path().join("projects").join("work");
     fs::create_dir_all(&project).unwrap();
     let stores = &[Store {
         agent: Agent::Claude,
@@ -291,7 +291,7 @@ fn a_broken_logical_link_keeps_the_current_conversation() {
 #[test]
 fn a_broken_link_loses_only_what_is_before_the_compaction_after_it() {
     let dir = tempfile::tempdir().unwrap();
-    let project = dir.path().join("projects/work");
+    let project = dir.path().join("projects").join("work");
     fs::create_dir_all(&project).unwrap();
     let stores = &[Store {
         agent: Agent::Claude,
