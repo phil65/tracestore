@@ -36,6 +36,6 @@ pub use error::{Error, ReadError};
 #[cfg(feature = "jq")]
 pub use jq::{Jq, JqError, Limits};
 pub use model::{
-    Batch, Content, Message, MessageFilter, Part, Role, Session, UrlKind, Usage, UsageRow,
+    Author, Batch, Content, Message, MessageFilter, Part, Role, Session, UrlKind, Usage, UsageRow,
 };
 pub use stores::{Agent, Store, UnknownAgent, stores};

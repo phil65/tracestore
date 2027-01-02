@@ -22,6 +22,25 @@ impl Role {
     }
 }
 
+/// Who wrote a message. All three can have the role [`Role::User`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Author {
+    Person,
+    Agent,
+    Program,
+}
+
+impl Author {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Agent => "agent",
+            Self::Program => "program",
+        }
+    }
+}
+
 /// Token counts. `input` leaves out what was read from or written to the prompt cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Usage {
@@ -101,6 +120,9 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub role: Role,
+    /// None if the agent didn't say who wrote it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
     /// None if the stored one can't be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<Timestamp>,

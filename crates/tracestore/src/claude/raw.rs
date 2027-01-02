@@ -30,6 +30,8 @@ pub(super) struct Entry<'a> {
     #[serde(borrow, deserialize_with = "present")]
     pub parent_uuid: Option<Str<'a>>,
     #[serde(borrow, deserialize_with = "text")]
+    pub logical_parent_uuid: Str<'a>,
+    #[serde(borrow, deserialize_with = "text")]
     pub timestamp: Str<'a>,
     #[serde(borrow, deserialize_with = "text")]
     pub cwd: Str<'a>,
@@ -47,12 +49,25 @@ pub(super) struct Entry<'a> {
     pub is_sidechain: bool,
     #[serde(deserialize_with = "flag")]
     pub is_meta: bool,
+    #[serde(deserialize_with = "flag")]
+    pub is_compact_summary: bool,
+    #[serde(borrow, deserialize_with = "text")]
+    pub prompt_source: Str<'a>,
+    #[serde(borrow, deserialize_with = "object")]
+    pub origin: Option<Origin<'a>>,
     #[serde(borrow, deserialize_with = "object")]
     pub compact_metadata: Option<CompactMetadata<'a>>,
     #[serde(borrow, deserialize_with = "texts")]
     pub retracted_message_uuids: Vec<Cow<'a, str>>,
     #[serde(borrow, deserialize_with = "object")]
     pub message: Option<Message<'a>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Origin<'a> {
+    #[serde(borrow, deserialize_with = "text")]
+    pub kind: Str<'a>,
 }
 
 #[derive(Debug, Default, Deserialize)]

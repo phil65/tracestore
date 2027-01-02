@@ -249,6 +249,11 @@ fn turns_taken_back_are_left_out() {
         ("e-user", "Four"),
     ];
     assert_eq!(shown(&session), expected);
+    assert_eq!(session.messages[0].author, None);
+    assert_eq!(
+        session.messages[1].author,
+        Some(tracestore::Author::Program)
+    );
 }
 
 #[test]
@@ -499,6 +504,7 @@ fn a_subagent_doesnt_have_its_parents_lines() {
     let path = write(home.path(), THREAD, &lines, Some(0));
     let session = codex::read(&path).unwrap();
     assert_eq!(session.title.as_deref(), Some("Its own"));
+    assert_eq!(session.messages[0].author, Some(tracestore::Author::Agent));
     assert_eq!((session.messages.len(), session.usage.input), (1, 2));
     let paths = [path];
     let infos = codex::thread_infos(&paths, None, None);

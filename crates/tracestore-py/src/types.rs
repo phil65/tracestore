@@ -99,6 +99,7 @@ pub struct Message {
     id: Py<PyString>,
     parent_id: Option<Py<PyString>>,
     role: &'static str,
+    author: Option<&'static str>,
     timestamp: Option<Timestamp>,
     model: Option<Py<PyString>>,
     stop_reason: Option<Py<PyString>>,
@@ -284,7 +285,7 @@ described! {
     Url(kind, url, media_type);
     FileRef(id, name);
     Usage(input, output, cache_read, cache_write);
-    Message(id, parent_id, role, timestamp, model, stop_reason, usage, text, parts);
+    Message(id, parent_id, role, author, timestamp, model, stop_reason, usage, text, parts);
     Session(key, title, started_at, updated_at, messages, usage, skipped);
     Batch(sessions, errors);
     SessionInfo(path, title, cwd, started_at, updated_at, message_count);
@@ -403,6 +404,7 @@ impl Message {
             id: text(py, &message.id),
             parent_id: some_text(py, message.parent_id.as_ref()),
             role: message.role.as_str(),
+            author: message.author.map(tracestore::Author::as_str),
             timestamp: message.timestamp,
             model: some_text(py, message.model.as_ref()),
             stop_reason: some_text(py, message.stop_reason.as_ref()),

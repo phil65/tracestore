@@ -18,7 +18,9 @@ use sonic_rs::LazyValue;
 use crate::de::{Maybe, count, flag, object, objects, skip, text};
 use crate::sqlite::{bytes, lossy, open};
 use crate::text::{decode_base64, image_type, repair_json, timestamp};
-use crate::{Batch, Content, Error, Message, MessageFilter, Part, ReadError, Role, Session, Usage};
+use crate::{
+    Author, Batch, Content, Error, Message, MessageFilter, Part, ReadError, Role, Session, Usage,
+};
 
 /// What Zed sends before a compaction's summary (`CompactionInfo::to_request`).
 pub const COMPACTION_PREAMBLE: &str =
@@ -746,6 +748,7 @@ fn convert(id: &str, thread: &Thread<'_>) -> Session {
         id,
         parent_id: None,
         role,
+        author: (role == Role::Assistant).then_some(Author::Agent),
         timestamp: updated_at,
         model: model.clone().filter(|_| role == Role::Assistant),
         stop_reason: None,
@@ -790,12 +793,10 @@ fn convert(id: &str, thread: &Thread<'_>) -> Session {
             // One the provider made has only its own items: nothing to send
             if let Some(summary) = &compaction.summary {
                 let text = format!("{COMPACTION_PREAMBLE}{summary}");
-                messages.push(message(
-                    numbered(),
-                    Role::User,
-                    text.clone(),
-                    vec![Part::Text(text)],
-                ));
+                let mut summary =
+                    message(numbered(), Role::User, text.clone(), vec![Part::Text(text)]);
+                summary.author = Some(Author::Program);
+                messages.push(summary);
             }
         } else {
             skipped += 1;

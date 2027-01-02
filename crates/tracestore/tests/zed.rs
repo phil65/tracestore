@@ -113,6 +113,10 @@ fn nested_messages() {
     );
     assert_eq!(session.messages[2].role, Role::User);
     assert_eq!(
+        session.messages[2].author,
+        Some(tracestore::Author::Program)
+    );
+    assert_eq!(
         session.messages[2].text,
         format!("{}so far", zed::COMPACTION_PREAMBLE)
     );

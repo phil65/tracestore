@@ -16,7 +16,7 @@ use sonic_rs::LazyValue;
 
 use crate::de::{count, objects, some_count, text};
 use crate::text::{lines, repair_json, timestamp, title};
-use crate::{Content, Error, Message, Part, Role, Session, UrlKind, Usage};
+use crate::{Author, Content, Error, Message, Part, Role, Session, UrlKind, Usage};
 
 type Str<'a> = Option<Cow<'a, str>>;
 
@@ -226,6 +226,7 @@ impl Thread {
             id: format!("{}:{at}", self.id),
             parent_id,
             role,
+            author: (role == Role::Assistant).then_some(Author::Agent),
             timestamp: time,
             model: None,
             stop_reason: None,
@@ -243,6 +244,9 @@ impl Thread {
         self.usage += usage;
         self.waiting.clear();
         let message = self.message(at, Role::User, step.time());
+        if matches!(step.kind.as_deref(), Some("SYSTEM_MESSAGE" | "CHECKPOINT")) {
+            message.author = Some(Author::Program);
+        }
         message.usage = usage;
         said.clone_into(&mut message.text);
         message.parts.push(if files.is_empty() {

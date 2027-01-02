@@ -1,4 +1,4 @@
-//! Which lines of a transcript are the conversation as it is now.
+//! Which lines of a transcript are the conversation.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,15 +13,22 @@ const AGENTPOOL: &str = "agentpool";
 /// The lines a conversation's links can lead through, besides messages and system lines.
 const LINKS: [&str; 3] = ["attachment", "progress", "saved_hook_context"];
 
-/// The messages of the conversation, without what the user rewound: the thread that ends at
-/// the last message, as in Claude Code. It starts with the summary after a compaction (then
-/// come the last messages before it, if they were kept). All messages if the thread can't be
-/// followed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum View {
+    /// What Claude Code has after the last compaction.
+    Current,
+    /// Follow the conversation back across compactions.
+    Whole,
+}
+
+/// The thread that ends at the last message, without what the user rewound.
+/// All messages if the thread can't be followed.
 ///
 /// `entries` are the user, assistant and system lines among `lines`.
 pub(super) fn conversation<'e, 'a>(
     entries: &'e [Entry<'a>],
     lines: &[&[u8]],
+    view: View,
 ) -> Vec<&'e Entry<'a>> {
     let restart = entries
         .iter()
@@ -40,11 +47,21 @@ pub(super) fn conversation<'e, 'a>(
     // Also the user and assistant lines without content: links lead through them
     let mut index: IndexMap<&str, Node<'e, 'a>> = IndexMap::with_capacity(entries.len());
     for entry in entries.iter().filter(|e| e.uuid.is_some()) {
+        // A logical parent can itself be an attachment, so link it before bridging.
+        let parent = if view == View::Whole
+            && entry.is_boundary()
+            && entry.entrypoint.as_deref() != Some(AGENTPOOL)
+            && entry.parent().is_none()
+        {
+            entry.logical_parent_uuid.as_deref()
+        } else {
+            entry.parent()
+        };
         index.insert(
             entry.id(),
             Node {
                 entry,
-                parent: entry.parent().map(str::to_owned),
+                parent: parent.map(str::to_owned),
             },
         );
     }
@@ -52,28 +69,46 @@ pub(super) fn conversation<'e, 'a>(
     let Some(thread) = resolve(&index) else {
         return messages;
     };
-    if thread
-        .first()
-        .is_none_or(|root| index[*root].parent.is_some())
-    {
-        return messages;
+    let mut kept: HashSet<&str> = thread.iter().copied().collect();
+    let mut after_summary = None;
+    for (at, id) in thread.iter().enumerate() {
+        let entry = index[*id].entry;
+        if !entry.is_boundary() {
+            continue;
+        }
+        let preserved = entry
+            .compact_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.preserved_messages.as_ref());
+        if view == View::Current || at == 0 {
+            after_summary = preserved;
+        } else if let Some(preserved) = preserved {
+            // A kept message can be off the parent chain. Take it once, in file order.
+            kept.extend(preserved.uuids.iter().map(AsRef::as_ref));
+        }
     }
-    let kept: HashSet<&str> = thread.iter().copied().collect();
+    let retracted = index
+        .values()
+        .map(|n| n.entry)
+        .filter(|e| e.subtype.as_deref() == Some("model_refusal_fallback"))
+        .flat_map(|e| &e.retracted_message_uuids);
+    for id in retracted {
+        kept.remove(id.as_ref());
+    }
+    if view == View::Whole && after_summary.is_none() {
+        return messages
+            .into_iter()
+            .filter(|m| kept.remove(m.id()))
+            .collect();
+    }
     let mut said: Vec<&Entry<'a>> = messages
         .iter()
         .copied()
         .filter(|m| kept.contains(m.id()))
         .collect();
-    // The last messages before a compaction, kept besides its summary, stay where they are in
-    // the file. The boundary has their IDs, and that of the entry they follow now.
-    let boundary = thread
-        .iter()
-        .rev()
-        .map(|id| index[*id].entry)
-        .find(|e| e.is_boundary());
-    if let Some(preserved) = boundary
-        .and_then(|b| b.compact_metadata.as_ref())
-        .and_then(|metadata| metadata.preserved_messages.as_ref())
+    // Only when we started at a boundary do the messages it kept follow the summary.
+    // Across a boundary they are already in their original places.
+    if let Some(preserved) = after_summary
         && let Some(anchor) = preserved.anchor_uuid.as_deref()
         && let Some(at) = said.iter().position(|m| m.id() == anchor)
     {
@@ -152,16 +187,17 @@ fn resolve<'e>(index: &IndexMap<&'e str, Node<'e, '_>>) -> Option<Vec<&'e str>> 
             .filter(|parent| !parent.is_empty())
             .and_then(|parent| index.get_key_value(parent));
     }
+    // If an older link is missing or circular, start at the first compaction that can be
+    // reached. The entire file would put rewound branches back in.
+    if index[*thread.last()?].parent.is_some() {
+        let boundary = thread.iter().rposition(|id| {
+            let entry = index[*id].entry;
+            entry.is_boundary() && entry.parent().is_none()
+        })?;
+        thread.truncate(boundary + 1);
+    }
     thread.reverse();
-    let mut thread = recover_parallel_calls(index, thread);
-    let retracted: HashSet<&str> = index
-        .values()
-        .map(|n| n.entry)
-        .filter(|e| e.subtype.as_deref() == Some("model_refusal_fallback"))
-        .flat_map(|e| e.retracted_message_uuids.iter().map(AsRef::as_ref))
-        .collect();
-    thread.retain(|id| !retracted.contains(id));
-    Some(thread)
+    Some(recover_parallel_calls(index, thread))
 }
 
 /// Put back the calls and results of parallel tool calls. A response has a line per block and

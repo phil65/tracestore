@@ -89,6 +89,7 @@ def test_a_transcripts_messages(transcript: Path) -> None:
     session = claude.read(transcript)
     assert session.key == str(transcript)
     prompt, answer, returned = session.messages
+    assert (prompt.author, answer.author, returned.author) == (None, "agent", "program")
     assert (prompt.id, prompt.parent_id, prompt.role) == ("u1", None, "user")
     assert prompt.timestamp == datetime(2026, 12, 1, 10, 0, 0, 250_000, tzinfo=UTC)
     text, content = prompt.parts
@@ -318,6 +319,33 @@ def test_antigravity_conversations(tmp_path: Path) -> None:
     assert (scan.steps, scan.messages) == (2, 2)
     [row] = antigravity.usage([path], datetime(2026, 1, 1, tzinfo=UTC))
     assert (row.model, row.usage.input) == (None, 3)
+
+
+def test_who_wrote_a_prompt_before_compaction(tmp_path: Path) -> None:
+    project = tmp_path / "projects" / "-work"
+    project.mkdir(parents=True)
+    path = project / "s.jsonl"
+    prompt = json.loads(_line("user", "u", None, "Hello"))
+    prompt.update(origin={"kind": "human"}, promptSource="typed")
+    boundary = {
+        "type": "system",
+        "subtype": "compact_boundary",
+        "uuid": "b",
+        "parentUuid": None,
+        "logicalParentUuid": "u",
+    }
+    summary = json.loads(_line("user", "s", "b", "Summary"))
+    summary["isCompactSummary"] = True
+    path.write_text("".join(json.dumps(it) + "\n" for it in [prompt, boundary, summary]))
+    stores = [Store("claude", tmp_path)]
+    [session] = sessions.find(stores=stores, text="Hello", role="user").results
+    assert session.message_count == 2
+    assert [m.author for m in sessions.read(session).messages] == ["person", "program"]
+    query = '.messages[] | select(.author == "person") | .id'
+    [output] = sessions.query(query, stores=stores).results
+    assert output.values == ["u"]
+    assert [m.id for m in claude.read(path).messages] == ["s"]
+    assert not claude.read_many([path], mentions="Hello").sessions
 
 
 def test_all_agents(transcript: Path, database: Path, tmp_path: Path) -> None:
