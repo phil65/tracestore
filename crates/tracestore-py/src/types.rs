@@ -285,7 +285,7 @@ described! {
     Url(kind, url, media_type);
     FileRef(id, name);
     Usage(input, output, cache_read, cache_write);
-    Message(id, parent_id, role, timestamp, model, stop_reason, usage, text, parts);
+    Message(id, parent_id, role, author, timestamp, model, stop_reason, usage, text, parts);
     Session(key, title, started_at, updated_at, messages, usage, skipped);
     Batch(sessions, errors);
     SessionInfo(path, title, cwd, started_at, updated_at, message_count);

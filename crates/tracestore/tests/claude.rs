@@ -289,6 +289,40 @@ fn a_broken_logical_link_keeps_the_current_conversation() {
 }
 
 #[test]
+fn a_broken_link_loses_only_what_is_before_the_compaction_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("projects/work");
+    fs::create_dir_all(&project).unwrap();
+    let stores = &[Store {
+        agent: Agent::Claude,
+        path: dir.path().to_owned(),
+    }];
+    let boundary = |id, parent| {
+        json!({"type": "system", "subtype": "compact_boundary", "uuid": id,
+            "parentUuid": null, "logicalParentUuid": parent})
+    };
+    // Missing, and a circle
+    for parent in ["missing", "u2"] {
+        write(
+            &project,
+            "s",
+            &[
+                user("u1", None, 0, "old"),
+                boundary("b1", parent),
+                user("s1", Some("b1"), 1, "first summary"),
+                user("u2", Some("s1"), 2, "between"),
+                boundary("b2", "u2"),
+                user("s2", Some("b2"), 3, "second summary"),
+                user("u3", Some("s2"), 4, "new"),
+            ],
+        );
+        let found = sessions::find(stores, &Filter::default());
+        let whole = sessions::read(&found.results[0]).unwrap();
+        assert_eq!(ids(&whole), ["s1", "u2", "s2", "u3"], "{parent}");
+    }
+}
+
+#[test]
 fn starts_over_where_agentpool_did() {
     let session = read(&[
         user("u1", None, 0, "old"),

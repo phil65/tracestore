@@ -187,10 +187,10 @@ fn resolve<'e>(index: &IndexMap<&'e str, Node<'e, '_>>) -> Option<Vec<&'e str>> 
             .filter(|parent| !parent.is_empty())
             .and_then(|parent| index.get_key_value(parent));
     }
-    // If an older link is missing or circular, keep the current conversation. Falling
-    // back to the entire file here would put rewound branches back in it.
+    // If an older link is missing or circular, start at the first compaction that can be
+    // reached. The entire file would put rewound branches back in.
     if index[*thread.last()?].parent.is_some() {
-        let boundary = thread.iter().position(|id| {
+        let boundary = thread.iter().rposition(|id| {
             let entry = index[*id].entry;
             entry.is_boundary() && entry.parent().is_none()
         })?;
