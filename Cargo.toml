@@ -3,7 +3,7 @@ members = ["crates/tracestore", "crates/tracestore-py"]
 resolver = "3"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -16,7 +16,7 @@ base64 = "0.23"
 bytes = "1"
 caseless = "0.2"
 indexmap = "2"
-jaq-core = "3.1"
+jaq-core = "3.2"
 jaq-json = "2.0"
 jaq-std = "3.0"
 jiff = { version = "0.2", features = ["serde"] }
