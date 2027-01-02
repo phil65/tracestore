@@ -220,7 +220,7 @@ fn counted(listed: &AgentSession, session: &Session, matches: Vec<Match>) -> Age
     }
 }
 
-/// Read a session.
+/// Read the whole session, including what came before a compaction.
 ///
 /// # Errors
 /// If it can't be read, or isn't there any more.
@@ -352,10 +352,7 @@ impl Reader {
         match session.agent {
             Agent::Antigravity => antigravity::read(path).map(Some),
             // It can tell before it converts anything
-            Agent::Claude => match mentions {
-                Some(filter) => claude::read_matching(path, &filter.matcher(), false),
-                None => claude::read(path).map(Some),
-            },
+            Agent::Claude => claude::read_whole(path, mentions),
             Agent::Codex => codex::read_with(path, &self.homes).map(Some),
             Agent::OpenCode => opencode::read(path, &session.id),
             Agent::Zed => zed::read(path, &session.id),
@@ -366,7 +363,7 @@ impl Reader {
     fn counted(&self, session: &AgentSession) -> Result<AgentSession, Error> {
         if let (Agent::Claude, Some(path)) = (session.agent, &session.path) {
             return Ok(AgentSession {
-                message_count: Some(claude::count(path)?),
+                message_count: Some(claude::count_whole(path)?),
                 ..session.clone()
             });
         }

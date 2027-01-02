@@ -269,9 +269,11 @@ let batch = claude::read_many(&paths, &filter);
 
 ## What you get
 
-- **The conversation as it is now.** A Claude Code transcript is a tree in a log: rewound
-  branches are left out, a compaction starts the conversation anew (with the messages it kept),
-  and parallel tool calls and their results are put back in order. Codex' and OpenCode's
+- **The whole conversation.** For Claude Code, `sessions` follows the links back across
+  compactions, with the summaries and each message where it was said. `claude.read` and
+  `claude.read_many` start at the last compaction with its summary and the messages it kept.
+  Both leave out rewound branches and put parallel tool calls and their results back in order.
+  Codex' and OpenCode's
   sessions are read as these show them: with what is from before a compaction, without turns that
   were taken back, and without what the agent sends the model in the user's name (instructions,
   the environment, notices). A fork of a Codex thread has the turns of its source.

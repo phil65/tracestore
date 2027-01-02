@@ -30,6 +30,8 @@ pub(super) struct Entry<'a> {
     #[serde(borrow, deserialize_with = "present")]
     pub parent_uuid: Option<Str<'a>>,
     #[serde(borrow, deserialize_with = "text")]
+    pub logical_parent_uuid: Str<'a>,
+    #[serde(borrow, deserialize_with = "text")]
     pub timestamp: Str<'a>,
     #[serde(borrow, deserialize_with = "text")]
     pub cwd: Str<'a>,

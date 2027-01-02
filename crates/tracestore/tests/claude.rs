@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use tracestore::{Content, MessageFilter, Part, Role, Session, UrlKind, claude};
+use tracestore::sessions::{self, Filter};
+use tracestore::{Agent, Content, MessageFilter, Part, Role, Session, Store, UrlKind, claude};
 
 fn time(second: u32) -> String {
     format!("2026-12-01T10:{:02}:{:02}.000Z", second / 60, second % 60)
@@ -113,6 +114,110 @@ fn starts_at_a_compaction_with_the_messages_it_kept() {
         user("u2", Some("sum"), 4, "next"),
     ]);
     assert_eq!(ids(&session), ["sum", "a1", "u2"]);
+}
+
+#[test]
+fn sessions_follow_compactions_but_claude_reads_the_current_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        agent: Agent::Claude,
+        path: dir.path().to_owned(),
+    };
+    let stores = &[store];
+    let project = dir.path().join("projects/work");
+    fs::create_dir_all(&project).unwrap();
+    let boundary = |id, parent, anchor, kept| {
+        json!({"type": "system", "subtype": "compact_boundary", "uuid": id,
+            "parentUuid": null, "logicalParentUuid": parent, "entrypoint": "cli",
+            "compactMetadata": {"preservedMessages": {"anchorUuid": anchor, "uuids": kept}}})
+    };
+    let path = write(
+        &project,
+        "s",
+        &[
+            user("u1", None, 0, "First prompt"),
+            user("gone", Some("u1"), 1, "rewound"),
+            user("u2", Some("u1"), 2, "An early needle"),
+            answer("a1", Some("u2"), 3, "kept"),
+            json!({"type": "attachment", "uuid": "x", "parentUuid": "a1"}),
+            boundary("b1", "x", "s1", json!(["a1"])),
+            user("s1", Some("b1"), 4, "first summary"),
+            answer("bad", Some("s1"), 5, "withdrawn"),
+            json!({"type": "system", "uuid": "r", "parentUuid": "bad",
+            "subtype": "model_refusal_fallback", "retractedMessageUuids": ["bad"]}),
+            answer("a2", Some("r"), 6, "second answer"),
+            boundary("b2", "a2", "s2", json!(["a1", "a2"])),
+            user("s2", Some("b2"), 7, "second summary"),
+            user("u3", Some("s2"), 8, "last"),
+        ],
+    );
+    let current = claude::read(&path).unwrap();
+    assert_eq!(ids(&current), ["s2", "a1", "a2", "u3"]);
+    let batch = claude::read_many(&[path], &MessageFilter::default());
+    assert_eq!(batch.sessions, [current]);
+
+    let listed = sessions::find(stores, &Filter::default());
+    let session = &listed.results[0];
+    assert_eq!(session.message_count, Some(7));
+    assert_eq!(session.title.as_deref(), Some("First prompt"));
+    let whole = sessions::read(session).unwrap();
+    assert_eq!(whole.title, session.title);
+    assert_eq!(ids(&whole), ["u1", "u2", "a1", "s1", "a2", "s2", "u3"]);
+    let filter = Filter {
+        text: Some("needle".into()),
+        ..Filter::default()
+    };
+    let found = sessions::find(stores, &filter);
+    let hit = &found.results[0];
+    assert_eq!(hit.message_count, session.message_count);
+    assert_eq!(hit.matches[0].message_id, "u2");
+    assert_eq!(hit.matches[0].excerpt, "An early needle");
+    #[cfg(feature = "jq")]
+    {
+        let jq = tracestore::Jq::new("[.messages[].id]").unwrap();
+        let result = sessions::query(stores, &jq, &filter, &tracestore::Limits::default());
+        assert_eq!(&result.results[0].session, hit);
+        assert_eq!(
+            result.results[0].values[0].get(),
+            json!(ids(&whole)).to_string()
+        );
+    }
+    // Both sides of the compaction, even the withdrawn answer, used tokens.
+    let usage = sessions::usage(stores, time(0).parse().unwrap());
+    assert_eq!(usage.results[0].responses, 3);
+    assert_eq!(usage.results[0].usage, whole.usage);
+}
+
+#[test]
+fn a_broken_logical_link_keeps_the_current_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("projects/work");
+    fs::create_dir_all(&project).unwrap();
+    let stores = &[Store {
+        agent: Agent::Claude,
+        path: dir.path().to_owned(),
+    }];
+    for parent in [Value::Null, json!("missing"), json!("a1"), json!("sum")] {
+        let path = write(
+            &project,
+            "s",
+            &[
+                user("u1", None, 0, "old"),
+                answer("a1", Some("lost"), 1, "kept"),
+                json!({"type": "system", "subtype": "compact_boundary", "uuid": "b",
+                "parentUuid": null, "logicalParentUuid": parent, "compactMetadata":
+                {"preservedMessages": {"anchorUuid": "sum", "uuids": ["a1"]}}}),
+                user("sum", Some("b"), 2, "summary"),
+                user("u2", Some("sum"), 3, "new"),
+            ],
+        );
+        let found = sessions::find(stores, &Filter::default());
+        assert_eq!(found.results[0].message_count, Some(3));
+        assert_eq!(
+            sessions::read(&found.results[0]).unwrap(),
+            claude::read(&path).unwrap()
+        );
+    }
 }
 
 #[test]

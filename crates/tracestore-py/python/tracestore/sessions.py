@@ -161,7 +161,7 @@ def query(
 
 
 def read(session: AgentSession) -> Session:
-    """Read a session.
+    """Read the whole session, including what came before a compaction.
 
     Raises:
         OSError: If it can't be read, or isn't there any more

@@ -26,6 +26,7 @@ use crate::model::{Hours, Matcher};
 use crate::text::{lines, modified, timestamp};
 use crate::{Batch, Error, Message, MessageFilter, ReadError, Session, Usage, UsageRow};
 use raw::{Entry, parse};
+use thread::View;
 
 /// What tells a conversation: system lines mark compactions and withdrawn messages.
 const CONVERSATION: [&str; 3] = ["user", "assistant", "system"];
@@ -46,23 +47,34 @@ const CHAIN: [&str; 6] = [
 /// If the file can't be read. Broken lines are counted in [`Session::skipped`].
 pub fn read(path: &Path) -> Result<Session, Error> {
     let everything = MessageFilter::default();
-    read_matching(path, &everything.matcher(), true).map(Option::unwrap_or_default)
+    read_matching(path, &everything.matcher(), true, View::Current).map(Option::unwrap_or_default)
 }
 
-/// How many messages [`read`] gives, without converting them.
-pub(crate) fn count(path: &Path) -> Result<u64, Error> {
+/// The whole conversation for `sessions`, including what came before compactions.
+pub(crate) fn read_whole(
+    path: &Path,
+    mentions: Option<&MessageFilter>,
+) -> Result<Option<Session>, Error> {
+    let everything = MessageFilter::default();
+    let matcher = mentions.unwrap_or(&everything).matcher();
+    read_matching(path, &matcher, mentions.is_none(), View::Whole)
+}
+
+/// How many messages [`read_whole`] gives, without converting them.
+pub(crate) fn count_whole(path: &Path) -> Result<u64, Error> {
     let data = raw::read(path)?;
     let lines = lines(&data);
     let mut repaired = Vec::new();
     let (entries, _) = parse(&lines, &CONVERSATION, &mut repaired);
-    Ok(thread::conversation(&entries, &lines).len() as u64)
+    Ok(thread::conversation(&entries, &lines, View::Whole).len() as u64)
 }
 
 /// Read a session with its matching messages. None if there are none, unless `empty`.
-pub(crate) fn read_matching(
+fn read_matching(
     path: &Path,
     matcher: &Matcher<'_>,
     empty: bool,
+    view: View,
 ) -> Result<Option<Session>, Error> {
     let data = raw::read(path)?;
     let lines = lines(&data);
@@ -85,7 +97,7 @@ pub(crate) fn read_matching(
         .for_each(|response| usage += response);
 
     let time = |entry: &Entry<'_>| entry.timestamp.as_deref().and_then(timestamp);
-    let conversation = thread::conversation(&entries, &lines);
+    let conversation = thread::conversation(&entries, &lines, view);
     // Before anything is converted: that decodes images, for one
     if !matcher.session(conversation.iter().map(|entry| convert::text(entry))) {
         return Ok(None);
@@ -132,7 +144,8 @@ pub fn read_many(paths: &[PathBuf], filter: &MessageFilter) -> Batch {
         .map(|path| match (filter.since, modified(path)) {
             // Nothing was written since
             (Some(since), Some(modified)) if modified < since => Ok(None),
-            _ => read_matching(path, &matcher, false).map_err(|error| ReadError::of(path, &error)),
+            _ => read_matching(path, &matcher, false, View::Current)
+                .map_err(|error| ReadError::of(path, &error)),
         })
         .collect();
     let mut batch = Batch::default();
