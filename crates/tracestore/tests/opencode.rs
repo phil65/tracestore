@@ -158,6 +158,11 @@ fn messages_of_all_kinds() {
         binary("image/png", b"stored"),
     ];
     assert_eq!(session.messages[0].parts, [Part::Content(files)]);
+    assert_eq!(session.messages[0].author, None);
+    assert_eq!(
+        session.messages[4].author,
+        Some(tracestore::Author::Program)
+    );
     let answer = &session.messages[1];
     assert_eq!(answer.role, Role::Assistant);
     assert_eq!(answer.model.as_deref(), Some("anthropic:opus"));

@@ -5,7 +5,7 @@ use jiff::Timestamp;
 
 use super::raw::{Block, Body, Entry};
 use crate::text::{decode_base64, timestamp};
-use crate::{Content, Message, Part, Role, UrlKind, Usage};
+use crate::{Author, Content, Message, Part, Role, UrlKind, Usage};
 
 /// A user or assistant line as a message. `tools`: call ID -> name, for the results.
 pub(super) fn whole(entry: &Entry<'_>, tools: &IndexMap<&str, &str>) -> Message {
@@ -37,6 +37,7 @@ pub(super) fn message(
         id: entry.id().to_owned(),
         parent_id: entry.parent().map(str::to_owned),
         role,
+        author: author(entry),
         timestamp,
         model: answer.and_then(|m| m.model.as_deref()).map(str::to_owned),
         stop_reason: answer
@@ -49,6 +50,26 @@ pub(super) fn message(
         },
         text,
         parts,
+    }
+}
+
+fn author(entry: &Entry<'_>) -> Option<Author> {
+    if entry.is("assistant") {
+        return Some(Author::Agent);
+    }
+    let kind = entry
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.kind.as_deref());
+    match (kind, entry.prompt_source.as_deref()) {
+        (Some("human"), Some("typed" | "queued")) => Some(Author::Person),
+        // The SDK can be driving a client for a person or another agent.
+        (Some("human"), _) => None,
+        (Some("peer"), _) => Some(Author::Agent),
+        (Some("task-notification" | "auto-continuation"), _) => Some(Author::Program),
+        _ if entry.is_meta || entry.is_compact_summary => Some(Author::Program),
+        _ if entry.blocks().iter().any(|b| b.is("tool_result")) => Some(Author::Program),
+        _ => None,
     }
 }
 

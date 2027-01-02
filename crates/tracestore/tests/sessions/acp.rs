@@ -96,6 +96,7 @@ fn everything_has_a_place() {
         id: "m".into(),
         parent_id: None,
         role,
+        author: None,
         timestamp: None,
         model: None,
         stop_reason: None,

@@ -13,7 +13,7 @@ use super::context;
 use super::files::{self, Homes};
 use super::raw::{self, Block, Kind, Line, Output, Payload, RawUsage};
 use crate::text::{decode_base64, image_type, timestamp, title, url_content};
-use crate::{Content, Error, Message, Part, Role, Session, UrlKind, Usage};
+use crate::{Author, Content, Error, Message, Part, Role, Session, UrlKind, Usage};
 
 pub(super) fn read(path: &Path, homes: &Homes) -> Result<Session, Error> {
     let mut thread = Thread::default();
@@ -179,8 +179,13 @@ impl Thread {
                     let turn = self.turn(line.at);
                     let id = format!("{}-summary", turn.id);
                     let parts = vec![Part::Text(summary.to_owned())];
-                    turn.messages
-                        .push(user(id, time, summary.to_owned(), parts));
+                    turn.messages.push(user(
+                        id,
+                        time,
+                        Some(Author::Program),
+                        summary.to_owned(),
+                        parts,
+                    ));
                 }
             }
             Kind::Item => self.item(line, time),
@@ -229,7 +234,9 @@ impl Thread {
             return;
         };
         if let Some(blocks) = context::prompt(item) {
-            self.prompt(line.at, time, &blocks);
+            // A plain prompt or an output without a call can come from several sources.
+            let author = (kind == "agent_message").then_some(Author::Agent);
+            self.prompt(line.at, time, author, &blocks);
             return;
         }
         match kind {
@@ -268,7 +275,13 @@ impl Thread {
         }
     }
 
-    fn prompt(&mut self, at: usize, time: Option<Timestamp>, blocks: &[Block<'_>]) {
+    fn prompt(
+        &mut self,
+        at: usize,
+        time: Option<Timestamp>,
+        author: Option<Author>,
+        blocks: &[Block<'_>],
+    ) {
         let mut shown = Vec::new();
         let mut contents = Vec::new();
         for content in blocks.iter().filter_map(content) {
@@ -299,7 +312,7 @@ impl Thread {
         let turn = self.turn(at);
         turn.prompts += 1;
         let id = numbered(&turn.id, "user", turn.prompts);
-        turn.messages.push(user(id, time, text, parts));
+        turn.messages.push(user(id, time, author, text, parts));
     }
 
     /// Add to the current answer, or start one.
@@ -316,6 +329,7 @@ impl Thread {
                 id: numbered(&turn.id, "assistant", turn.answers),
                 parent_id: None,
                 role: Role::Assistant,
+                author: Some(Author::Agent),
                 timestamp: time,
                 model,
                 stop_reason: None,
@@ -379,11 +393,18 @@ fn numbered(turn: &str, role: &str, number: usize) -> String {
     }
 }
 
-fn user(id: String, timestamp: Option<Timestamp>, text: String, parts: Vec<Part>) -> Message {
+fn user(
+    id: String,
+    timestamp: Option<Timestamp>,
+    author: Option<Author>,
+    text: String,
+    parts: Vec<Part>,
+) -> Message {
     Message {
         id,
         parent_id: None,
         role: Role::User,
+        author,
         timestamp,
         model: None,
         stop_reason: None,

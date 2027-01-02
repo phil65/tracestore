@@ -106,6 +106,7 @@ The input is a session like this one. In Rust all types can be made such JSON (`
     {
       "id": "u1",
       "role": "user",
+      "author": "person",
       "timestamp": "2026-12-24T09:00:00Z",
       "text": "What is wrong here?",
       "parts": [
@@ -122,6 +123,7 @@ The input is a session like this one. In Rust all types can be made such JSON (`
       "id": "a1",
       "parent_id": "u1",
       "role": "assistant",
+      "author": "agent",
       "timestamp": "2026-12-24T09:00:04Z",
       "model": "claude-opus-5-6",
       "stop_reason": "tool_use",
@@ -136,6 +138,7 @@ The input is a session like this one. In Rust all types can be made such JSON (`
     {
       "id": "u2",
       "role": "user",
+      "author": "program",
       "text": "",
       "parts": [
         {
@@ -152,6 +155,11 @@ The input is a session like this one. In Rust all types can be made such JSON (`
 ```
 
 - A message's `text` is what was said and thought, without tool calls and their results.
+- `author` says who wrote it, when known. A `user` message can be from a `person`, another
+  `agent` or the `program` (a task notice or compaction summary, for instance).
+  `.messages[] | select(.author == "person")` finds Claude Code's typed and queued prompts.
+  For SDK prompts and older prompts without a known author, JSON leaves out `author`
+  and Python gives `None`.
 - What isn't known is left out, as are the signatures of thoughts. `matches` is there if there was a
   text to look for. Other content is `{"type": "url", "kind": "image", "url": ...}` and
   `{"type": "file_ref", "id": ...}`. Of files there are only the type and the size; their data is in

@@ -109,6 +109,11 @@ fn answers_until_the_next_prompt_are_one_message() {
         ("c:8", Role::Assistant, ""),
     ];
     assert_eq!(shown, expected);
+    assert_eq!(session.messages[0].author, None);
+    assert_eq!(
+        session.messages[2].author,
+        Some(tracestore::Author::Program)
+    );
     assert_eq!(session.title.as_deref(), Some("Fix it"));
     let answer = &session.messages[1];
     assert_eq!(answer.parent_id.as_deref(), Some("c:0"));

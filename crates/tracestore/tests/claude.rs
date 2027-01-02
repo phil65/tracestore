@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tracestore::sessions::{self, Filter};
-use tracestore::{Agent, Content, MessageFilter, Part, Role, Session, Store, UrlKind, claude};
+use tracestore::{
+    Agent, Author, Content, MessageFilter, Part, Role, Session, Store, UrlKind, claude,
+};
 
 fn time(second: u32) -> String {
     format!("2026-12-01T10:{:02}:{:02}.000Z", second / 60, second % 60)
@@ -53,6 +55,72 @@ fn read(lines: &[Value]) -> Session {
 
 fn ids(session: &Session) -> Vec<&str> {
     session.messages.iter().map(|m| m.id.as_str()).collect()
+}
+
+#[test]
+fn who_wrote_a_message() {
+    use Author::{Agent, Person, Program};
+
+    let cases = [
+        (
+            json!({"origin": {"kind": "human"}, "promptSource": "typed"}),
+            Some(Person),
+        ),
+        (
+            json!({"origin": {"kind": "human"}, "promptSource": "queued"}),
+            Some(Person),
+        ),
+        (
+            json!({"origin": {"kind": "human"}, "promptSource": "sdk"}),
+            None,
+        ),
+        (
+            json!({"origin": {"kind": "task-notification"}, "promptSource": "system"}),
+            Some(Program),
+        ),
+        (
+            json!({"origin": {"kind": "peer"}, "promptSource": "system", "isMeta": true}),
+            Some(Agent),
+        ),
+        (
+            json!({"origin": {"kind": "auto-continuation"}, "promptSource": "system"}),
+            Some(Program),
+        ),
+        (json!({"isMeta": true}), Some(Program)),
+        (json!({"isCompactSummary": true}), Some(Program)),
+        (json!({"origin": {"kind": "human"}}), None),
+        (
+            json!({"origin": false, "promptSource": "typed", "isCompactSummary": 1}),
+            None,
+        ),
+        (json!({"origin": {"kind": []}, "promptSource": {}}), None),
+        (json!({}), None),
+    ];
+    let mut lines = Vec::new();
+    let mut parent = None;
+    for (at, (fields, _)) in cases.iter().enumerate() {
+        let id = at.to_string();
+        let mut line = user(
+            &id,
+            parent.as_deref(),
+            0,
+            "<command-name>/test</command-name>",
+        );
+        line.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        lines.push(line);
+        parent = Some(id);
+    }
+    lines.push(answer("a", parent.as_deref(), 1, "reply"));
+    let session = read(&lines);
+    assert_eq!(session.messages.len(), lines.len());
+    for (message, (_, expected)) in session.messages.iter().zip(cases) {
+        assert_eq!(message.role, Role::User);
+        assert_eq!(message.author, expected);
+        assert_eq!(json!(message).get("author").is_some(), expected.is_some());
+    }
+    assert_eq!(session.messages.last().unwrap().author, Some(Agent));
 }
 
 #[test]

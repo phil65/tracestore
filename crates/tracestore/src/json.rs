@@ -162,6 +162,7 @@ mod tests {
             id: "m".into(),
             parent_id: None,
             role: Role::Assistant,
+            author: None,
             timestamp: "2026-12-01T10:00:00.5Z".parse().ok(),
             model: None,
             stop_reason: None,

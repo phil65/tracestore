@@ -21,8 +21,8 @@ use crate::model::Hours;
 use crate::sqlite::{bytes, lossy, open};
 use crate::text::{decode_base64, repair_json, url_content};
 use crate::{
-    Batch, Content, Error, Message, MessageFilter, Part, ReadError, Role, Session, UrlKind, Usage,
-    UsageRow,
+    Author, Batch, Content, Error, Message, MessageFilter, Part, ReadError, Role, Session, UrlKind,
+    Usage, UsageRow,
 };
 
 /// A session's row, without its messages.
@@ -625,6 +625,7 @@ impl StoredMessage {
             id: self.id.clone(),
             parent_id: None,
             role: Role::User,
+            author: (self.kind == "compaction").then_some(Author::Program),
             timestamp: self.created_at,
             model: None,
             stop_reason: None,
@@ -695,6 +696,7 @@ impl StoredMessage {
             id: self.id.clone(),
             parent_id: None,
             role: Role::Assistant,
+            author: Some(Author::Agent),
             timestamp: self.created_at,
             model: data.model.as_ref().and_then(Model::name),
             stop_reason: match (&data.finish, &data.error) {
